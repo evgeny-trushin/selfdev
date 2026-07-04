@@ -16,14 +16,16 @@ An AI-powered code evolution system. It scans your project, generates precise de
 
 Selfdev now ships with four specialized [VS Code agents](https://github.com/evgeny-trushin/selfdev/blob/main/.github/agents/) in `.github/agents/`. Each agent has a dedicated role in the development lifecycle — pick the right one for the task at hand.
 
+Matching agent definitions are also available for Claude in `.claude/agents/`, Codex in `.codex/agents/`, and Cursor in `.cursor/rules/`.
+
 ![VS Code Agents panel showing selfdev agents](https://selfdev.trushin.vip/img/visual-studio-code-agents.webp)
 
 | Agent | Role |
 |-------|------|
 | **[know-agent](https://github.com/evgeny-trushin/selfdev/blob/main/.github/agents/know-agent.md)** | Knowledge analyst. Scans `how/`, cross-references with `todo/` and source code, validates consistency, and produces a structured quality report — preparing the ground for selfdev-agent. |
-| **[selfdev-agent](https://github.com/evgeny-trushin/selfdev/blob/main/.github/agents/selfdev-agent.md)** | End-to-end development agent. Combines plan-agent analysis with do-agent execution in a continuous loop: creates the requirement, implements each increment, runs tests, commits, pushes, and repeats until all increments ship. |
-| **[plan-agent](https://github.com/evgeny-trushin/selfdev/blob/main/.github/agents/plan-agent.md)** *(sub-agent)* | Planning and analysis sub-agent of selfdev-agent. Clarifies the task, reviews git history for patterns, analyses the codebase, and creates a detailed execution plan as a new `todo/` increment with acceptance criteria. |
-| **[do-agent](https://github.com/evgeny-trushin/selfdev/blob/main/.github/agents/do-agent.md)** *(sub-agent)* | Strict execution sub-agent of selfdev-agent. Picks up the current `_todo_` increment and implements it **exactly** as specified — no deviations, no scope creep. Runs tests, commits with traceability, and halts on any ambiguity for approval. |
+| **[selfdev-plan-agent](https://github.com/evgeny-trushin/selfdev/blob/main/.github/agents/selfdev-plan-agent.md)** | Planning agent. Clarifies the task, reviews git history for patterns, analyses the codebase, and creates a detailed execution plan as a new `todo/` increment with acceptance criteria. |
+| **[selfdev-do-agent](https://github.com/evgeny-trushin/selfdev/blob/main/.github/agents/selfdev-do-agent.md)** | End-to-end development agent. Creates the requirement, implements each increment, runs tests, commits, pushes, and repeats until all increments ship. |
+| **[selfdev-coach](https://github.com/evgeny-trushin/selfdev/blob/main/.github/agents/selfdev-coach.md)** | AI coding tutor and implementation coach. Guides developers through tasks, hint ladders, test reasoning, code review feedback, weak-point tracking, and spaced repetition. |
 
 ---
 

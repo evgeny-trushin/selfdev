@@ -208,6 +208,7 @@ def build_queue_free_plan_prompt(requirement: str | None = None) -> str:
         "2. Run the smallest relevant broader check for the changed area.",
         "3. For UI or CLI behavior, compare the before and after output directly.",
         "4. Report the exact commands run and the observed result.",
+        "5. For runtime behavior, run the system end-to-end and capture observable output.",
     ])
 
     completion_block = "\n".join([
@@ -467,7 +468,14 @@ def verification_gates(inc: dict) -> str:
         f"#    diff <(./todo.sh 2>&1) /tmp/plan_output_before_{token}.txt",
         "```",
         "Expected: a visible, intentional difference that proves the increment is done.\n",
-        "If either gate fails: do NOT commit. Return to Step 1 (RED).",
+        "### Gate 3 — Runtime evidence",
+        "Run the system end-to-end and capture observable output:",
+        "```",
+        "# Run the relevant CLI / test harness and paste the terminal output.",
+        "# If it is a server, hit the relevant endpoint and capture the response.",
+        "```",
+        "Expected: output that directly confirms the acceptance criteria are met.\n",
+        "If any gate fails: do NOT commit. Return to Step 1 (RED).",
     ]
     return "\n".join(lines)
 
