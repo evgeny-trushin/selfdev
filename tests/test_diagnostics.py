@@ -413,6 +413,49 @@ class TestDebugPerspective(unittest.TestCase):
         self.assertGreater(len(code_prompts), 0)
         self.assertIn("too long", code_prompts[0].description.lower())
 
+    def test_blank_todo_marker_triggers_collect_signal(self):
+        """AC4: a marker with no description is missing evidence, not a fixable prompt."""
+        src = Path(self.tmp_dir) / "src"
+        src.mkdir()
+        (src / "module.py").write_text("# TODO\ndef func(): pass\n")
+        analyzer = self._make_analyzer()
+        metrics, prompts = analyzer.analyze()
+        signal_prompts = [p for p in prompts if "collect-signal" in p.tags]
+        self.assertEqual(len(signal_prompts), 1)
+        self.assertEqual(signal_prompts[0].priority, Priority.INFO)
+        self.assertIn("todo", signal_prompts[0].tags)
+        self.assertIn("module.py:1", signal_prompts[0].evaluative_evidence)
+        # No speculative fix prompt should be generated for the blank marker
+        fix_prompts = [p for p in prompts if p.title.startswith("TODO:")]
+        self.assertEqual(len(fix_prompts), 0)
+
+    def test_described_todo_marker_does_not_trigger_collect_signal(self):
+        """A marker with real text still gets the normal actionable prompt."""
+        src = Path(self.tmp_dir) / "src"
+        src.mkdir()
+        (src / "module.py").write_text("# TODO: implement retry logic\n")
+        analyzer = self._make_analyzer()
+        metrics, prompts = analyzer.analyze()
+        signal_prompts = [p for p in prompts if "collect-signal" in p.tags]
+        self.assertEqual(len(signal_prompts), 0)
+
+    def test_syntax_error_triggers_collect_signal_not_speculative_fix(self):
+        """AC4: a bare 'Syntax error in file' issue has no line/message evidence,
+        so it should prompt to collect the exact error via py_compile rather
+        than speculating a fix."""
+        src = Path(self.tmp_dir) / "src"
+        src.mkdir()
+        (src / "broken.py").write_text("def func(:\n    pass\n")
+        analyzer = self._make_analyzer()
+        metrics, prompts = analyzer.analyze()
+        signal_prompts = [p for p in prompts if "collect-signal" in p.tags
+                          and "broken.py" in (p.file_path or "")]
+        self.assertEqual(len(signal_prompts), 1)
+        self.assertIn("py_compile", signal_prompts[0].directive_evidence)
+        speculative = [p for p in prompts
+                       if p.title == "Code issue in src/broken.py"]
+        self.assertEqual(len(speculative), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

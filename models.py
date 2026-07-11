@@ -102,6 +102,42 @@ class Prompt:
     reason: str = ""
 
 
+def make_collect_signal_prompt(
+    perspective: "Perspective",
+    title: str,
+    missing_evidence: str,
+    how_to_collect: str,
+    expected_next_state: str,
+    file_path: Optional[str] = None,
+    line_number: Optional[int] = None,
+    acceptance_criteria: Optional[List[str]] = None,
+    tags: Optional[List[str]] = None,
+) -> "Prompt":
+    """Build a "collect signal first" prompt (increment 0014, AC4).
+
+    Used instead of a speculative fix prompt when a detected issue has no
+    concrete observed artifact (line number, message, command output) behind
+    it yet. The prompt asks to capture that evidence before proposing a fix.
+    """
+    return Prompt(
+        perspective=perspective,
+        priority=Priority.INFO,
+        title=f"Collect signal first: {title}",
+        description=(
+            f"{missing_evidence} No concrete evidence to act on yet — "
+            "collect the signal before proposing a fix."
+        ),
+        file_path=file_path,
+        line_number=line_number,
+        evaluative_evidence=missing_evidence,
+        directive_evidence=how_to_collect,
+        expected_next_state=expected_next_state,
+        acceptance_criteria=acceptance_criteria or [how_to_collect],
+        tags=(tags or []) + ["collect-signal"],
+        reason=f"Missing evidence: {missing_evidence}",
+    )
+
+
 @dataclass
 class FileAnalysis:
     """Analysis results for a single file"""
