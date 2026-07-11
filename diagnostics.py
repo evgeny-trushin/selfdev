@@ -13,8 +13,16 @@ from models import (
     Priority,
     Prompt,
     ANALYZABLE_DIRS,
+    make_collect_signal_prompt,
 )
 from perspectives import PerspectiveAnalyzer
+
+
+def _has_concrete_detail(text: str) -> bool:
+    """True when *text* names a specific measurement (a digit) rather than
+    a bare label. Used to detect issues that lack the evidence needed for
+    an actionable fix prompt (increment 0014, AC4)."""
+    return bool(re.search(r'\d', text))
 
 
 class AnalyticsPerspective(PerspectiveAnalyzer):
@@ -143,6 +151,29 @@ class DebugPerspective(PerspectiveAnalyzer):
                 all_issues.append((analysis.path, issue))
 
         for file_path, issue_text in all_issues:
+            if not _has_concrete_detail(issue_text):
+                # No line/measurement behind the flag (e.g. a bare parse
+                # failure) — ask to collect the exact evidence first rather
+                # than guessing at a fix.
+                prompts.append(make_collect_signal_prompt(
+                    perspective=Perspective.DEBUG,
+                    title=f"unconfirmed issue in {file_path}",
+                    missing_evidence=(
+                        f"CodeAnalyzer flagged '{issue_text}' in {file_path} "
+                        "without a specific line or message"
+                    ),
+                    how_to_collect=(
+                        f"Run `python -m py_compile {file_path}` to capture "
+                        "the exact error message and line number"
+                    ),
+                    expected_next_state=(
+                        f"py_compile output for {file_path} names the precise "
+                        "error (or succeeds)"
+                    ),
+                    file_path=file_path,
+                    tags=["code-quality"],
+                ))
+                continue
             prompts.append(Prompt(
                 perspective=Perspective.DEBUG,
                 priority=Priority.MEDIUM,
@@ -221,6 +252,28 @@ class DebugPerspective(PerspectiveAnalyzer):
     def _generate_todo_prompts(self, todos: List[dict], prompts: List[Prompt]):
         """Generate prompts for found TODO/FIXME comments"""
         for todo in todos[:10]:
+            if not todo["text"]:
+                # The marker carries no description — nothing to act on yet.
+                prompts.append(make_collect_signal_prompt(
+                    perspective=Perspective.DEBUG,
+                    title=f"{todo['type']} at {todo['file']}:{todo['line']} has no description",
+                    missing_evidence=(
+                        f"{todo['type']} comment at {todo['file']}:{todo['line']} "
+                        "carries no description text"
+                    ),
+                    how_to_collect=(
+                        f"Open {todo['file']}:{todo['line']} and read the "
+                        "surrounding code to capture what the marker refers to"
+                    ),
+                    expected_next_state=(
+                        f"The comment at {todo['file']}:{todo['line']} states "
+                        "a concrete issue (or is removed if no longer relevant)"
+                    ),
+                    file_path=todo["file"],
+                    line_number=todo["line"],
+                    tags=[todo["type"].lower()],
+                ))
+                continue
             priority = Priority.HIGH if todo["type"] in ["FIXME", "BUG"] else Priority.MEDIUM
             prompts.append(Prompt(
                 perspective=Perspective.DEBUG,

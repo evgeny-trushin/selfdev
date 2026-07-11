@@ -15,6 +15,7 @@ from models import (
     Prompt,
     FileAnalysis,
     OrganismState,
+    make_collect_signal_prompt,
 )
 
 
@@ -81,6 +82,49 @@ class TestPromptDataclass(unittest.TestCase):
         self.assertEqual(p.directive_evidence, "Extract logic")
         self.assertEqual(p.expected_next_state, "Complexity is <= 10.0")
         self.assertIn("Reduce complexity", p.acceptance_criteria)
+
+
+class TestCollectSignalPrompt(unittest.TestCase):
+    """Increment 0014, AC4: missing evidence -> collect-signal prompt, not a guess."""
+
+    def test_returns_info_priority_prompt(self):
+        p = make_collect_signal_prompt(
+            perspective=Perspective.DEBUG,
+            title="unconfirmed issue in module.py",
+            missing_evidence="CodeAnalyzer flagged 'Syntax error in file' with no line",
+            how_to_collect="Run `python -m py_compile module.py`",
+            expected_next_state="py_compile output names the precise error",
+            file_path="module.py",
+        )
+        self.assertEqual(p.priority, Priority.INFO)
+        self.assertEqual(p.perspective, Perspective.DEBUG)
+        self.assertIn("collect-signal", p.tags)
+
+    def test_evidence_fields_carry_missing_and_collection_hint(self):
+        p = make_collect_signal_prompt(
+            perspective=Perspective.DEBUG,
+            title="blank marker",
+            missing_evidence="Comment carries no description text",
+            how_to_collect="Open the file and read the surrounding code",
+            expected_next_state="The comment states a concrete issue",
+        )
+        self.assertEqual(p.evaluative_evidence, "Comment carries no description text")
+        self.assertEqual(p.directive_evidence, "Open the file and read the surrounding code")
+        self.assertEqual(p.expected_next_state, "The comment states a concrete issue")
+        # No evidence collected yet -> acceptance criteria defaults to the collection step itself
+        self.assertEqual(p.acceptance_criteria, ["Open the file and read the surrounding code"])
+
+    def test_extra_tags_are_preserved_alongside_collect_signal(self):
+        p = make_collect_signal_prompt(
+            perspective=Perspective.DEBUG,
+            title="x",
+            missing_evidence="x",
+            how_to_collect="x",
+            expected_next_state="x",
+            tags=["fixme"],
+        )
+        self.assertIn("fixme", p.tags)
+        self.assertIn("collect-signal", p.tags)
 
 
 class TestFileAnalysis(unittest.TestCase):
