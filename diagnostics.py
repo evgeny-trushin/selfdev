@@ -15,6 +15,7 @@ from models import (
     ANALYZABLE_DIRS,
     make_collect_signal_prompt,
 )
+from layered import LayerScope, classify_scope
 from perspectives import PerspectiveAnalyzer
 
 
@@ -191,6 +192,12 @@ class DebugPerspective(PerspectiveAnalyzer):
         todos = self._find_todo_comments()
         self._generate_todo_prompts(todos, prompts)
 
+        # Tag each file-scoped prompt with the layer it lives on (increment
+        # 0015, AC1): UI-only, service-only, or cross-layer. Cross-layer issues
+        # additionally get a reminder that both caller and callee must be
+        # verified before the issue is considered done (AC4).
+        self._annotate_layer_scope(prompts)
+
         uncommitted = self.git_analyzer.get_uncommitted_changes()
         if uncommitted:
             prompts.append(Prompt(
@@ -219,6 +226,33 @@ class DebugPerspective(PerspectiveAnalyzer):
             "deployment_failures": 1.0,
             "infrastructure_drift": 1.0
         }, prompts
+
+    def _annotate_layer_scope(self, prompts: List[Prompt]) -> None:
+        """Classify each file-scoped prompt's layer and tag it (increment 0015).
+
+        Adds a ``LayerScope`` tag (``ui-only``, ``service-only``, or
+        ``cross-layer``) so downstream consumers can tell whether an issue is
+        UI-only, service-only, or spans the client-service boundary (AC1). For
+        cross-layer issues, appends an acceptance criterion requiring that both
+        the caller (client) and callee (service) be verified before the issue
+        is considered complete (AC4).
+        """
+        for prompt in prompts:
+            if not prompt.file_path:
+                continue
+            evidence = " ".join(filter(None, [prompt.title, prompt.description]))
+            scope = classify_scope(prompt.file_path, evidence)
+            if scope is LayerScope.UNKNOWN:
+                continue
+            if scope.value not in prompt.tags:
+                prompt.tags.append(scope.value)
+            if scope is LayerScope.CROSS_LAYER:
+                dual_verify = (
+                    "Verify both caller (client) and callee (service) behavior "
+                    "before marking complete"
+                )
+                if dual_verify not in prompt.acceptance_criteria:
+                    prompt.acceptance_criteria.append(dual_verify)
 
     def _find_todo_comments(self) -> List[dict]:
         """Scan source directories for TODO/FIXME comments, skipping test files"""
