@@ -81,6 +81,21 @@ class Priority(Enum):
     INFO = 5
 
 
+class Layer(Enum):
+    """The architectural layer a file, issue, or flow belongs to.
+
+    Used by increment 0015 to analyze features as end-to-end flows instead
+    of isolated files: a user-facing issue may live in the UI, in client
+    state/network behavior, in service logic, or in a mismatch across the
+    boundary between them.
+    """
+    UI = "ui"                    # views, components, styles, screens
+    CLIENT = "client"            # data fetching, local state, retries
+    SERVICE = "service"          # routes, contracts, persistence, jobs
+    CROSS_LAYER = "cross-layer"  # spans the client-service boundary
+    UNKNOWN = "unknown"
+
+
 # ==================== Data Classes ====================
 
 @dataclass
@@ -135,6 +150,158 @@ def make_collect_signal_prompt(
         acceptance_criteria=acceptance_criteria or [how_to_collect],
         tags=(tags or []) + ["collect-signal"],
         reason=f"Missing evidence: {missing_evidence}",
+    )
+
+
+def make_ui_layer_prompt(
+    view: str,
+    state_transition: str,
+    title: Optional[str] = None,
+    perspective: "Perspective" = Perspective.USER,
+    priority: "Priority" = Priority.MEDIUM,
+    file_path: Optional[str] = None,
+    line_number: Optional[int] = None,
+    acceptance_criteria: Optional[List[str]] = None,
+    tags: Optional[List[str]] = None,
+) -> "Prompt":
+    """Build a UI-only layer prompt (increment 0015, AC1/AC2).
+
+    The prompt always names the affected *view* or component and the
+    *state_transition* that must be verified (e.g. ``empty -> loading ->
+    error``) so the reader can exercise the exact interface behaviour.
+    """
+    return Prompt(
+        perspective=perspective,
+        priority=priority,
+        title=title or f"UI layer: verify {view}",
+        description=(
+            f"UI-only issue in {view}. Verify the '{state_transition}' "
+            "state transition (check empty, loading, error, and success states)."
+        ),
+        file_path=file_path,
+        line_number=line_number,
+        evaluative_evidence=(
+            f"Affected view/component: {view}; "
+            f"state transition to verify: {state_transition}"
+        ),
+        directive_evidence=(
+            f"Open {view} and exercise the '{state_transition}' transition, "
+            "checking layout, copy, accessibility, and error rendering"
+        ),
+        expected_next_state=(
+            f"{view} renders correctly through the '{state_transition}' transition"
+        ),
+        acceptance_criteria=acceptance_criteria or [
+            f"Verify {view} handles the '{state_transition}' transition",
+            "Check empty, loading, error, and success states",
+        ],
+        tags=(tags or []) + [Layer.UI.value, "layer"],
+        reason=f"UI-layer issue localized to {view}",
+    )
+
+
+def make_client_service_prompt(
+    route: str,
+    contract: Optional[str] = None,
+    error_path: Optional[str] = None,
+    title: Optional[str] = None,
+    perspective: "Perspective" = Perspective.SYSTEM,
+    priority: "Priority" = Priority.MEDIUM,
+    file_path: Optional[str] = None,
+    line_number: Optional[int] = None,
+    acceptance_criteria: Optional[List[str]] = None,
+    tags: Optional[List[str]] = None,
+) -> "Prompt":
+    """Build a client-service (service-side) layer prompt (increment 0015, AC1/AC3).
+
+    The prompt always names the *route*, and where known the *contract*
+    (DTO/schema) and the *error_path* to inspect, so the client-service
+    boundary can be verified for shape, status code, and error handling.
+    """
+    contract_desc = f" against contract '{contract}'" if contract else ""
+    error_desc = error_path or "the error"
+    return Prompt(
+        perspective=perspective,
+        priority=priority,
+        title=title or f"Client-service layer: verify {route}",
+        description=(
+            f"Service-only issue on route {route}. Inspect the request/response "
+            f"shape{contract_desc} and {error_desc} path."
+        ),
+        file_path=file_path,
+        line_number=line_number,
+        evaluative_evidence=(
+            f"Route: {route}; contract: {contract or 'unspecified'}; "
+            f"error path: {error_path or 'unspecified'}"
+        ),
+        directive_evidence=(
+            f"Verify request/response shape and status codes for {route}"
+            f"{contract_desc}, and trace {error_desc} path"
+        ),
+        expected_next_state=(
+            f"Client and service agree on the contract for {route}"
+        ),
+        acceptance_criteria=acceptance_criteria or [
+            f"Verify request/response shape and status codes for {route}",
+            f"Inspect {error_desc} path and error handling",
+        ],
+        tags=(tags or []) + [Layer.SERVICE.value, "layer"],
+        reason=f"Client-service issue localized to route {route}",
+    )
+
+
+def make_cross_layer_prompt(
+    caller: str,
+    callee: str,
+    title: Optional[str] = None,
+    perspective: "Perspective" = Perspective.DEBUG,
+    priority: "Priority" = Priority.HIGH,
+    boundary_symptom: Optional[str] = None,
+    file_path: Optional[str] = None,
+    line_number: Optional[int] = None,
+    acceptance_criteria: Optional[List[str]] = None,
+    tags: Optional[List[str]] = None,
+) -> "Prompt":
+    """Build a cross-layer flow prompt (increment 0015, AC1/AC4).
+
+    A cross-layer issue spans the client-service boundary. It is not
+    considered complete until BOTH the *caller* (client/UI) and the
+    *callee* (service) behaviour are verified, so both appear in the
+    acceptance criteria. *boundary_symptom* names the suspected mismatch
+    (schema drift, status-code mismatch, field naming drift, stale
+    assumption) when known.
+    """
+    symptom = boundary_symptom or "a boundary mismatch (schema, status code, or field naming drift)"
+    return Prompt(
+        perspective=perspective,
+        priority=priority,
+        title=title or f"Cross-layer flow: {caller} <-> {callee}",
+        description=(
+            f"Cross-layer flow spanning caller {caller} (client/UI) and callee "
+            f"{callee} (service). Suspected: {symptom}. Not complete until BOTH "
+            "caller and callee behaviour are verified and their contract agrees."
+        ),
+        file_path=file_path,
+        line_number=line_number,
+        evaluative_evidence=(
+            f"Caller (client/UI): {caller}; callee (service): {callee}; "
+            f"suspected boundary issue: {symptom}"
+        ),
+        directive_evidence=(
+            f"Inspect both {caller} and {callee}; compare the request the caller "
+            "sends with what the callee expects for schema, status code, and "
+            "field-naming drift"
+        ),
+        expected_next_state=(
+            f"Both {caller} and {callee} are verified and their contract agrees"
+        ),
+        acceptance_criteria=acceptance_criteria or [
+            f"Verify caller (client/UI) behaviour in {caller}",
+            f"Verify callee (service) behaviour in {callee}",
+            "Confirm the contract between caller and callee agrees",
+        ],
+        tags=(tags or []) + [Layer.CROSS_LAYER.value, "layer"],
+        reason=f"Cross-layer flow between {caller} and {callee} needs both sides verified",
     )
 
 

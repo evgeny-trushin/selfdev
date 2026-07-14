@@ -16,6 +16,10 @@ from models import (
     FileAnalysis,
     OrganismState,
     make_collect_signal_prompt,
+    Layer,
+    make_ui_layer_prompt,
+    make_client_service_prompt,
+    make_cross_layer_prompt,
 )
 
 
@@ -125,6 +129,58 @@ class TestCollectSignalPrompt(unittest.TestCase):
         )
         self.assertIn("fixme", p.tags)
         self.assertIn("collect-signal", p.tags)
+
+
+class TestLayerEnum(unittest.TestCase):
+    """Increment 0015: layered UI and client-service analysis."""
+
+    def test_layer_values(self):
+        self.assertEqual(Layer.UI.value, "ui")
+        self.assertEqual(Layer.CLIENT.value, "client")
+        self.assertEqual(Layer.SERVICE.value, "service")
+        self.assertEqual(Layer.CROSS_LAYER.value, "cross-layer")
+        self.assertEqual(Layer.UNKNOWN.value, "unknown")
+
+
+class TestLayeredPromptFactories(unittest.TestCase):
+    """Increment 0015 AC2/AC3/AC4: layer-specific prompt content."""
+
+    def test_ui_prompt_names_view_and_transition(self):
+        p = make_ui_layer_prompt(view="Cart.tsx", state_transition="loading -> error")
+        self.assertIn(Layer.UI.value, p.tags)
+        self.assertIn("Cart.tsx", p.evaluative_evidence)
+        self.assertIn("loading -> error", p.evaluative_evidence)
+        self.assertIn("Cart.tsx", p.expected_next_state)
+
+    def test_client_service_prompt_names_route_and_error_path(self):
+        p = make_client_service_prompt(
+            route="POST /orders", contract="OrderDTO", error_path="empty-cart"
+        )
+        self.assertIn(Layer.SERVICE.value, p.tags)
+        self.assertIn("POST /orders", p.evaluative_evidence)
+        self.assertIn("OrderDTO", p.evaluative_evidence)
+        self.assertIn("empty-cart", p.evaluative_evidence)
+
+    def test_client_service_prompt_defaults_without_contract(self):
+        p = make_client_service_prompt(route="GET /health")
+        self.assertIn("GET /health", p.description)
+        self.assertIn("unspecified", p.evaluative_evidence)
+
+    def test_cross_layer_prompt_requires_both_caller_and_callee(self):
+        p = make_cross_layer_prompt(caller="Cart.tsx", callee="cart.py")
+        self.assertIn(Layer.CROSS_LAYER.value, p.tags)
+        self.assertEqual(p.priority, Priority.HIGH)
+        joined = " ".join(p.acceptance_criteria).lower()
+        self.assertIn("caller", joined)
+        self.assertIn("callee", joined)
+        self.assertIn("not complete until both", p.description.lower())
+
+    def test_extra_tags_preserved(self):
+        p = make_ui_layer_prompt(
+            view="v", state_transition="s", tags=["regression"]
+        )
+        self.assertIn("regression", p.tags)
+        self.assertIn(Layer.UI.value, p.tags)
 
 
 class TestFileAnalysis(unittest.TestCase):
