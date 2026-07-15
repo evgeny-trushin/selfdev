@@ -30,6 +30,14 @@ COVERAGE_TARGET = 80  # Percentage
 MAX_FILE_LINES = 300
 MAX_FUNCTION_LINES = 50
 
+# Tag marking a prompt as "collect signal first" rather than a speculative
+# fix (feedback-driven prompt logic — principles NSF/DTL).
+SIGNAL_COLLECTION_TAG = "collect-signal"
+
+# A focused prompt keeps its acceptance criteria small so it maps to a single
+# change or tightly related set of files (principle E1 — small mutations).
+MAX_FOCUSED_CRITERIA = 5
+
 
 def load_config(root_dir: Path = None) -> dict:
     """Load configuration from selfdev_config.json, falling back to defaults."""
@@ -85,7 +93,20 @@ class Priority(Enum):
 
 @dataclass
 class Prompt:
-    """A generated development prompt"""
+    """A generated development prompt.
+
+    Feedback-driven prompt logic (increment 0014) splits the grounding of a
+    prompt into three distinct signals so agents focus on the exact corrective
+    move instead of broad advice:
+
+      - ``evaluative_evidence``:  what indicates success, failure, or
+        non-progress (the observed current state — a failing test, an error,
+        a metric, a file that broke).
+      - ``directive_evidence``:   what hints at how the previous change or
+        assumption was wrong (the suspected corrective direction).
+      - ``expected_next_state``:  what observable artifact should change once
+        the issue is fixed (the verification signal).
+    """
     perspective: Perspective
     priority: Priority
     title: str
@@ -100,6 +121,83 @@ class Prompt:
     acceptance_criteria: List[str] = field(default_factory=list)
     tags: List[str] = field(default_factory=list)
     reason: str = ""
+
+    # ---- Feedback-driven prompt logic helpers (increment 0014) ----------
+
+    def has_observed_artifact(self) -> bool:
+        """AC1: reference at least one concrete observed artifact.
+
+        True when the prompt points at a specific file/location *or* carries
+        explicit evaluative evidence naming an observed state (test output,
+        metric, log, diff, API response, …).
+        """
+        return bool(self.file_path) or bool((self.evaluative_evidence or "").strip())
+
+    def distinguishes_evidence(self) -> bool:
+        """AC2: distinguish current evidence, corrective direction, and
+        expected verification state.
+
+        True only when all three feedback signals are present and non-empty.
+        """
+        return all((
+            bool((self.evaluative_evidence or "").strip()),
+            bool((self.directive_evidence or "").strip()),
+            bool((self.expected_next_state or "").strip()),
+        ))
+
+    def is_focused(self, max_criteria: int = MAX_FOCUSED_CRITERIA) -> bool:
+        """AC3: stay small enough to map to a single focused change.
+
+        A prompt is focused when it names a concrete observed artifact and
+        keeps its acceptance criteria list small (principle E1).
+        """
+        return self.has_observed_artifact() and len(self.acceptance_criteria) <= max_criteria
+
+    def is_signal_collection_prompt(self) -> bool:
+        """AC4: identify a "collect signal first" prompt (vs a speculative fix)."""
+        return SIGNAL_COLLECTION_TAG in self.tags
+
+    @classmethod
+    def collect_signal(
+        cls,
+        perspective: "Perspective",
+        title: str,
+        *,
+        missing_signal: str,
+        how_to_collect: str,
+        expected_signal: str,
+        priority: "Priority" = None,
+        description: str = None,
+        acceptance_criteria: List[str] = None,
+        reason: str = None,
+        file_path: Optional[str] = None,
+        tags: List[str] = None,
+    ) -> "Prompt":
+        """Build a "collect signal first" prompt (AC4).
+
+        When evidence is missing, the system should ask the agent to gather the
+        observable signal first rather than guess at a fix. This factory shapes
+        such a prompt: ``missing_signal`` becomes the evaluative evidence,
+        ``how_to_collect`` the directive, and ``expected_signal`` the expected
+        next state. The prompt is tagged so callers can distinguish it from a
+        speculative fix via :meth:`is_signal_collection_prompt`.
+        """
+        prompt_tags = list(tags or [])
+        if SIGNAL_COLLECTION_TAG not in prompt_tags:
+            prompt_tags.append(SIGNAL_COLLECTION_TAG)
+        return cls(
+            perspective=perspective,
+            priority=priority if priority is not None else Priority.INFO,
+            title=title,
+            description=description or f"Collect signal first: {missing_signal}",
+            file_path=file_path,
+            evaluative_evidence=missing_signal,
+            directive_evidence=how_to_collect,
+            expected_next_state=expected_signal,
+            acceptance_criteria=list(acceptance_criteria or []),
+            tags=prompt_tags,
+            reason=reason or f"Missing evidence: {missing_signal}",
+        )
 
 
 @dataclass

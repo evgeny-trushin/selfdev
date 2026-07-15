@@ -29,19 +29,21 @@ class AnalyticsPerspective(PerspectiveAnalyzer):
         history = self.state.fitness_history
 
         if len(history) < 2:
+            # Evidence is missing: trend analysis needs >=2 data points.
+            # Emit a "collect signal first" prompt instead of a speculative
+            # fix (feedback-driven prompt logic, AC4 — principles NSF/DTL).
             return {
                 "feature_adoption": 0.5,
                 "user_retention": 0.5,
                 "error_rate_trends": 0.5,
                 "usage_patterns": 0.5
-            }, [Prompt(
-                perspective=Perspective.ANALYTICS,
-                priority=Priority.INFO,
-                title="Insufficient history for trend analysis",
+            }, [Prompt.collect_signal(
+                Perspective.ANALYTICS,
+                "Insufficient history for trend analysis",
+                missing_signal=f"Fitness history contains only {len(history)} entries (needs >=2)",
+                how_to_collect="Run the development cycle multiple times to collect metrics",
+                expected_signal="History array has >= 2 completed generations",
                 description="Run more generations to enable trend analysis.",
-                evaluative_evidence=f"Fitness history contains only {len(history)} entries (needs >=2)",
-                directive_evidence="Run the development cycle multiple times to collect metrics",
-                expected_next_state="History array has >= 2 completed generations",
                 acceptance_criteria=[
                     "Complete at least 2 generations to build fitness history",
                     "Run ./todo.sh after each increment to record metrics"
