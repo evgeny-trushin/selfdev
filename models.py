@@ -3,6 +3,7 @@ Data models, constants, and enums for the Self-Development Organism system.
 """
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from dataclasses import dataclass, field, asdict
@@ -81,6 +82,18 @@ class Priority(Enum):
     INFO = 5
 
 
+class Layer(Enum):
+    """The end-to-end flow layer an issue belongs to (increment 0015).
+
+    A user-facing issue may live purely in the UI, purely in the service, or
+    span the boundary between them (schema drift, status-code mismatch, field
+    naming drift, stale client assumptions)."""
+    UI = "ui"
+    SERVICE = "service"
+    CROSS_LAYER = "cross-layer"
+    UNKNOWN = "unknown"
+
+
 # ==================== Data Classes ====================
 
 @dataclass
@@ -135,6 +148,148 @@ def make_collect_signal_prompt(
         acceptance_criteria=acceptance_criteria or [how_to_collect],
         tags=(tags or []) + ["collect-signal"],
         reason=f"Missing evidence: {missing_evidence}",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Layered flow analysis (increment 0015)
+# ---------------------------------------------------------------------------
+
+# File extensions that strongly imply a layer.
+_UI_FILE_SUFFIXES = {".jsx", ".tsx", ".vue", ".svelte", ".html", ".htm",
+                     ".css", ".scss", ".sass"}
+_SERVICE_FILE_SUFFIXES = {".py", ".rb", ".go", ".java", ".rs", ".php", ".sql"}
+
+# Keyword signals (matched on word boundaries, case-insensitive).
+_UI_KEYWORDS = [
+    "ui", "component", "view", "screen", "layout", "render", "button", "css",
+    "styling", "accessibility", "a11y", "responsive", "loading state",
+    "empty state", "error state", "success state", "spinner", "modal",
+    "dropdown", "copy", "frontend", "page",
+]
+_SERVICE_KEYWORDS = [
+    "route", "endpoint", "api", "controller", "handler", "schema", "migration",
+    "query", "sql", "validation", "persistence", "status code", "http", "dto",
+    "serializer", "background job", "database", "backend", "server", "contract",
+    "500", "response",
+]
+_CROSS_KEYWORDS = [
+    "mismatch", "drift", "boundary", "field naming", "stale", "cross-layer",
+    "end-to-end", "caller and callee",
+]
+
+
+def _matches_any(text: str, keywords: List[str]) -> bool:
+    return any(re.search(rf"\b{re.escape(k)}\b", text) for k in keywords)
+
+
+def classify_layer(text: str, file_path: Optional[str] = None) -> "Layer":
+    """Classify an issue into the flow layer it belongs to (increment 0015, AC1).
+
+    Returns ``Layer.CROSS_LAYER`` when the issue shows both UI and service
+    signals (or an explicit boundary keyword), ``Layer.UI`` or
+    ``Layer.SERVICE`` for a single-layer issue, and ``Layer.UNKNOWN`` when
+    there is no signal to classify on.
+    """
+    text_l = (text or "").lower()
+    ui = _matches_any(text_l, _UI_KEYWORDS)
+    service = _matches_any(text_l, _SERVICE_KEYWORDS)
+    cross = _matches_any(text_l, _CROSS_KEYWORDS)
+
+    if file_path:
+        suffix = Path(file_path).suffix.lower()
+        if suffix in _UI_FILE_SUFFIXES:
+            ui = True
+        elif suffix in _SERVICE_FILE_SUFFIXES:
+            service = True
+
+    if cross or (ui and service):
+        return Layer.CROSS_LAYER
+    if ui:
+        return Layer.UI
+    if service:
+        return Layer.SERVICE
+    return Layer.UNKNOWN
+
+
+def make_layered_prompt(
+    perspective: "Perspective",
+    layer: "Layer",
+    title: str,
+    symptom: str,
+    component: Optional[str] = None,
+    state_transition: Optional[str] = None,
+    route: Optional[str] = None,
+    contract: Optional[str] = None,
+    error_path: Optional[str] = None,
+    priority: "Priority" = None,
+    file_path: Optional[str] = None,
+    line_number: Optional[int] = None,
+    tags: Optional[List[str]] = None,
+) -> "Prompt":
+    """Build a prompt scoped to a UI / service / cross-layer flow (increment 0015).
+
+    - UI prompts name the affected view/component and the state transition to
+      verify (AC2).
+    - Service prompts name the route, contract, or error path to inspect (AC3).
+    - Cross-layer prompts are not "done" until BOTH caller (client) and callee
+      (service) behavior are verified to agree (AC4).
+    """
+    tags = list(tags or [])
+    tags.append(layer.value)
+    criteria: List[str] = []
+    directive_parts: List[str] = []
+
+    if layer in (Layer.UI, Layer.CROSS_LAYER):
+        comp = component or "the affected view/component"
+        transition = state_transition or (
+            "the affected state transition (empty/loading/success/error)"
+        )
+        directive_parts.append(f"Inspect {comp} and verify {transition}")
+        criteria.append(f"Verify {comp} across {transition}")
+
+    if layer in (Layer.SERVICE, Layer.CROSS_LAYER):
+        parts = [p for p in (route, contract, error_path) if p]
+        target = ", ".join(parts) if parts else (
+            "the affected route/contract/error path"
+        )
+        directive_parts.append(f"Inspect {target}")
+        criteria.append(f"Verify service behavior for {target}")
+
+    if layer is Layer.CROSS_LAYER:
+        criteria.append(
+            "Not done until BOTH caller (client) and callee (service) "
+            "behavior are verified to agree"
+        )
+        next_state = (
+            "Both client and service behavior verified to agree across the boundary"
+        )
+    elif layer is Layer.UI:
+        next_state = (
+            f"{component or 'The view/component'} verified across "
+            f"{state_transition or 'all UI states'}"
+        )
+    elif layer is Layer.SERVICE:
+        next_state = (
+            f"{route or contract or error_path or 'The route/contract'} "
+            "verified to match the client contract"
+        )
+    else:
+        next_state = None
+
+    return Prompt(
+        perspective=perspective,
+        priority=priority if priority is not None else Priority.MEDIUM,
+        title=title,
+        description=symptom,
+        file_path=file_path,
+        line_number=line_number,
+        evaluative_evidence=symptom,
+        directive_evidence="; ".join(directive_parts) or "Inspect the affected layer",
+        expected_next_state=next_state,
+        acceptance_criteria=criteria,
+        tags=tags,
+        reason=f"Issue classified as {layer.value}",
     )
 
 

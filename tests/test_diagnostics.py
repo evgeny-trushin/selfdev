@@ -439,6 +439,62 @@ class TestDebugPerspective(unittest.TestCase):
         signal_prompts = [p for p in prompts if "collect-signal" in p.tags]
         self.assertEqual(len(signal_prompts), 0)
 
+    def test_ui_todo_tagged_as_ui_layer(self):
+        """Increment 0015, AC1/AC2: a UI-flavored marker is classified UI."""
+        src = Path(self.tmp_dir) / "src"
+        src.mkdir()
+        (src / "module.py").write_text(
+            "# TODO: the loading spinner never hides in the UserList component\n"
+        )
+        analyzer = self._make_analyzer()
+        metrics, prompts = analyzer.analyze()
+        ui_prompts = [p for p in prompts if "ui" in p.tags]
+        self.assertEqual(len(ui_prompts), 1)
+        crit = " ".join(ui_prompts[0].acceptance_criteria).lower()
+        self.assertIn("state transition", crit)
+
+    def test_service_todo_tagged_as_service_layer(self):
+        """Increment 0015, AC1/AC3: a service-flavored marker is classified service."""
+        src = Path(self.tmp_dir) / "src"
+        src.mkdir()
+        (src / "module.py").write_text(
+            "# TODO: the /api/users route returns a 500 on duplicate email\n"
+        )
+        analyzer = self._make_analyzer()
+        metrics, prompts = analyzer.analyze()
+        service_prompts = [p for p in prompts if "service" in p.tags]
+        self.assertEqual(len(service_prompts), 1)
+        crit = " ".join(service_prompts[0].acceptance_criteria).lower()
+        self.assertIn("route/contract/error path", crit)
+
+    def test_cross_layer_todo_requires_dual_verification(self):
+        """Increment 0015, AC4: a boundary marker demands caller+callee checks."""
+        src = Path(self.tmp_dir) / "src"
+        src.mkdir()
+        (src / "module.py").write_text(
+            "# FIXME: field naming drift - view reads user.name but api route returns full_name\n"
+        )
+        analyzer = self._make_analyzer()
+        metrics, prompts = analyzer.analyze()
+        cross_prompts = [p for p in prompts if "cross-layer" in p.tags]
+        self.assertEqual(len(cross_prompts), 1)
+        crit = " ".join(cross_prompts[0].acceptance_criteria).lower()
+        self.assertIn("caller", crit)
+        self.assertIn("callee", crit)
+        self.assertIn("agree", cross_prompts[0].expected_next_state.lower())
+
+    def test_generic_todo_not_layer_tagged(self):
+        """A marker with no UI/service signal stays unclassified (no noise)."""
+        src = Path(self.tmp_dir) / "src"
+        src.mkdir()
+        (src / "module.py").write_text("# TODO: rename this helper for clarity\n")
+        analyzer = self._make_analyzer()
+        metrics, prompts = analyzer.analyze()
+        todo_prompts = [p for p in prompts if "todo" in p.tags]
+        self.assertEqual(len(todo_prompts), 1)
+        layer_tags = {"ui", "service", "cross-layer"}
+        self.assertEqual(layer_tags & set(todo_prompts[0].tags), set())
+
     def test_syntax_error_triggers_collect_signal_not_speculative_fix(self):
         """AC4: a bare 'Syntax error in file' issue has no line/message evidence,
         so it should prompt to collect the exact error via py_compile rather
