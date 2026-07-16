@@ -10,12 +10,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from models import (
     DevelopmentStage,
+    Layer,
     Perspective,
     Priority,
     Prompt,
     FileAnalysis,
     OrganismState,
+    classify_layer,
     make_collect_signal_prompt,
+    make_layered_prompt,
 )
 
 
@@ -125,6 +128,113 @@ class TestCollectSignalPrompt(unittest.TestCase):
         )
         self.assertIn("fixme", p.tags)
         self.assertIn("collect-signal", p.tags)
+
+
+class TestClassifyLayer(unittest.TestCase):
+    """Increment 0015, AC1: identify UI-only, service-only, or cross-layer."""
+
+    def test_ui_keyword_classifies_as_ui(self):
+        self.assertEqual(
+            classify_layer("fix the loading spinner in the UserList component"),
+            Layer.UI,
+        )
+
+    def test_service_keyword_classifies_as_service(self):
+        self.assertEqual(
+            classify_layer("the /api/users route returns a 500 response"),
+            Layer.SERVICE,
+        )
+
+    def test_both_signals_classify_as_cross_layer(self):
+        self.assertEqual(
+            classify_layer("the dropdown component renders stale data from the api route"),
+            Layer.CROSS_LAYER,
+        )
+
+    def test_explicit_boundary_keyword_classifies_as_cross_layer(self):
+        self.assertEqual(
+            classify_layer("status-code mismatch between client and server"),
+            Layer.CROSS_LAYER,
+        )
+
+    def test_no_signal_classifies_as_unknown(self):
+        self.assertEqual(classify_layer("rename this variable"), Layer.UNKNOWN)
+
+    def test_ui_file_suffix_biases_ui(self):
+        self.assertEqual(classify_layer("fix this", "src/App.tsx"), Layer.UI)
+
+    def test_service_file_suffix_biases_service(self):
+        self.assertEqual(classify_layer("fix this", "src/handler.py"), Layer.SERVICE)
+
+    def test_word_boundary_avoids_false_positive(self):
+        # "view" must not match inside "review"; "overview" alone is not a UI signal.
+        self.assertEqual(classify_layer("write an overview of the review process"),
+                         Layer.UNKNOWN)
+
+
+class TestLayeredPrompt(unittest.TestCase):
+    """Increment 0015: layer-scoped prompts (AC1-AC4)."""
+
+    def test_ui_prompt_names_component_and_state_transition(self):
+        # AC2: UI prompts mention the affected view/component and the
+        # state transition that must be verified.
+        p = make_layered_prompt(
+            perspective=Perspective.DEBUG,
+            layer=Layer.UI,
+            title="Empty state missing on UserList",
+            symptom="UserList shows nothing while loading",
+            component="UserList",
+            state_transition="loading -> empty",
+        )
+        self.assertIn("ui", p.tags)
+        blob = " ".join(p.acceptance_criteria + [p.directive_evidence, p.expected_next_state])
+        self.assertIn("UserList", blob)
+        self.assertIn("loading -> empty", blob)
+
+    def test_service_prompt_names_route_contract_error_path(self):
+        # AC3: client-service prompts mention the route, contract, or error path.
+        p = make_layered_prompt(
+            perspective=Perspective.DEBUG,
+            layer=Layer.SERVICE,
+            title="500 on user creation",
+            symptom="POST /api/users returns 500 on duplicate email",
+            route="POST /api/users",
+            contract="UserCreateDTO",
+            error_path="duplicate-email validation",
+        )
+        self.assertIn("service", p.tags)
+        blob = " ".join(p.acceptance_criteria + [p.directive_evidence])
+        self.assertIn("POST /api/users", blob)
+        self.assertIn("UserCreateDTO", blob)
+        self.assertIn("duplicate-email validation", blob)
+
+    def test_cross_layer_prompt_requires_caller_and_callee_verification(self):
+        # AC4: cross-layer issues are not complete until BOTH caller and
+        # callee behavior are verified.
+        p = make_layered_prompt(
+            perspective=Perspective.DEBUG,
+            layer=Layer.CROSS_LAYER,
+            title="Field naming drift on user profile",
+            symptom="client reads user.name but api returns full_name",
+            component="ProfileCard",
+            route="GET /api/user",
+        )
+        self.assertIn("cross-layer", p.tags)
+        criteria_blob = " ".join(p.acceptance_criteria).lower()
+        self.assertIn("caller", criteria_blob)
+        self.assertIn("callee", criteria_blob)
+        self.assertIn("agree", p.expected_next_state.lower())
+
+    def test_layer_tag_is_always_present(self):
+        # AC1: the prompt records which layer it belongs to.
+        for layer in (Layer.UI, Layer.SERVICE, Layer.CROSS_LAYER):
+            p = make_layered_prompt(
+                perspective=Perspective.DEBUG,
+                layer=layer,
+                title="x",
+                symptom="y",
+            )
+            self.assertIn(layer.value, p.tags)
 
 
 class TestFileAnalysis(unittest.TestCase):

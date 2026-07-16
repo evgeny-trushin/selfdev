@@ -8,11 +8,13 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 from models import (
+    Layer,
     OrganismState,
     Perspective,
     Priority,
     Prompt,
     ANALYZABLE_DIRS,
+    classify_layer,
     make_collect_signal_prompt,
 )
 from perspectives import PerspectiveAnalyzer
@@ -23,6 +25,38 @@ def _has_concrete_detail(text: str) -> bool:
     a bare label. Used to detect issues that lack the evidence needed for
     an actionable fix prompt (increment 0014, AC4)."""
     return bool(re.search(r'\d', text))
+
+
+def _attach_layer(prompt: Prompt, text: str, file_path: str = None) -> Prompt:
+    """Annotate *prompt* with its UI / service / cross-layer scope (increment 0015).
+
+    Classifies the described issue and, when a layer is identified, tags the
+    prompt and appends layer-specific verification criteria so an agent knows
+    which layer(s) to inspect. Cross-layer issues get a dual caller/callee
+    verification gate (AC4) and are not considered done until both agree."""
+    layer = classify_layer(text, file_path)
+    if layer is Layer.UNKNOWN:
+        return prompt
+    prompt.tags.append(layer.value)
+    if layer is Layer.UI:
+        prompt.acceptance_criteria.append(
+            "Verify the affected view/component across its state transition "
+            "(empty/loading/success/error)"
+        )
+    elif layer is Layer.SERVICE:
+        prompt.acceptance_criteria.append(
+            "Verify the route/contract/error path against the client's expectations"
+        )
+    elif layer is Layer.CROSS_LAYER:
+        prompt.acceptance_criteria.extend([
+            "Verify caller (UI/client) behavior across the affected state transition",
+            "Verify callee (service) behavior for the route/contract before marking done",
+        ])
+        prompt.expected_next_state = (
+            (prompt.expected_next_state or "").rstrip(".")
+            + "; both client and service behavior verified to agree"
+        ).lstrip("; ")
+    return prompt
 
 
 class AnalyticsPerspective(PerspectiveAnalyzer):
@@ -174,7 +208,7 @@ class DebugPerspective(PerspectiveAnalyzer):
                     tags=["code-quality"],
                 ))
                 continue
-            prompts.append(Prompt(
+            prompts.append(_attach_layer(Prompt(
                 perspective=Perspective.DEBUG,
                 priority=Priority.MEDIUM,
                 title=f"Code issue in {file_path}",
@@ -186,7 +220,7 @@ class DebugPerspective(PerspectiveAnalyzer):
                 acceptance_criteria=["Resolve the reported code quality issue"],
                 tags=["code-quality"],
                 reason=f"Static analysis detected issue in {file_path}"
-            ))
+            ), issue_text))
 
         todos = self._find_todo_comments()
         self._generate_todo_prompts(todos, prompts)
@@ -275,7 +309,7 @@ class DebugPerspective(PerspectiveAnalyzer):
                 ))
                 continue
             priority = Priority.HIGH if todo["type"] in ["FIXME", "BUG"] else Priority.MEDIUM
-            prompts.append(Prompt(
+            prompts.append(_attach_layer(Prompt(
                 perspective=Perspective.DEBUG,
                 priority=priority,
                 title=f"{todo['type']}: {todo['text'][:50]}",
@@ -291,4 +325,4 @@ class DebugPerspective(PerspectiveAnalyzer):
                 ],
                 tags=[todo["type"].lower()],
                 reason=f"{todo['type']} comment found at {todo['file']}:{todo['line']}"
-            ))
+            ), todo["text"]))
