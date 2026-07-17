@@ -18,6 +18,7 @@ RUNTIME_PY_FILES = [
     "diagnostics.py",
     "formatters.py",
     "increment_tracker.py",
+    "layers.py",
     "models.py",
     "organism.py",
     "performance.py",
@@ -32,6 +33,8 @@ class PlanShellTests(unittest.TestCase):
         script_dir.mkdir()
         shutil.copy2(PLAN_SH, script_dir / "plan.sh")
         shutil.copy2(PLAN_PY, script_dir / "plan.py")
+        shutil.copy2(PROJECT_ROOT / "layers.py", script_dir / "layers.py")
+        shutil.copy2(PROJECT_ROOT / "models.py", script_dir / "models.py")
         (script_dir / "plan.sh").chmod(0o755)
         return script_dir
 
