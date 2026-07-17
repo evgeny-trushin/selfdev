@@ -195,6 +195,19 @@ class BuildPromptTests(unittest.TestCase):
         )
         self.assertEqual(out.count("Do not write production code before a failing test."), 1)
 
+    def test_layered_analysis_section_present_in_numbered_prompt(self):
+        out = plan.build_plan_prompt(self._numbered(), self._conventions())
+        # "Add an in-memory cache layer in front of the API" is a service flow.
+        self.assertIn("## LAYERED ANALYSIS", out)
+        self.assertIn("Detected layer: **service**", out)
+
+    def test_layered_analysis_section_present_in_queue_free_prompt(self):
+        out = plan.build_queue_free_plan_prompt(
+            "The submit button shows success even when the API returns an error"
+        )
+        self.assertIn("## LAYERED ANALYSIS", out)
+        self.assertIn("Detected layer: **cross-layer**", out)
+
     def test_adhoc_requirement_note_present_only_in_adhoc(self):
         note = "Ad-hoc requirement (not tied to a numbered increment)"
         self.assertIn(note, plan.build_plan_prompt(self._adhoc(), self._conventions()))

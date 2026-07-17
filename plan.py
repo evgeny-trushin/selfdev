@@ -25,6 +25,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from layers import layered_analysis_guidance
+
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
@@ -229,6 +231,8 @@ def build_queue_free_plan_prompt(requirement: str | None = None) -> str:
         behavioral_guardrails(),
         "---",
         requirement_block,
+        "---",
+        layered_analysis_guidance(request_text),
         "---",
         tdd_block,
         "---",
@@ -561,6 +565,11 @@ def build_plan_prompt(inc: dict, conventions: dict[str, str]) -> str:
         state_before(inc),
         "---",
         requirement_block,
+        "---",
+        layered_analysis_guidance(
+            f"{inc['title']} {inc['description']}",
+            inc.get("file_path"),
+        ),
         "---",
         inject_principles(inc),
         "---",
