@@ -413,6 +413,31 @@ class TestDebugPerspective(unittest.TestCase):
         self.assertGreater(len(code_prompts), 0)
         self.assertIn("too long", code_prompts[0].description.lower())
 
+    def test_code_quality_prompt_is_layer_tagged(self):
+        """Increment 0015 AC1: a code issue in a UI-layer file carries its
+        layer (ui) and scope (ui-only) as tags in the running system."""
+        components = Path(self.tmp_dir) / "components"
+        components.mkdir()
+        (components / "big.py").write_text("\n".join(["x = 1"] * 400))
+        analyzer = self._make_analyzer()
+        metrics, prompts = analyzer.analyze()
+        code_prompts = [p for p in prompts if "code-quality" in p.tags]
+        self.assertGreater(len(code_prompts), 0)
+        self.assertIn("ui", code_prompts[0].tags)
+        self.assertIn("ui-only", code_prompts[0].tags)
+
+    def test_service_layer_code_quality_prompt_tagged(self):
+        """Increment 0015 AC1: a service-layer file is tagged service/service-only."""
+        services = Path(self.tmp_dir) / "services"
+        services.mkdir()
+        (services / "big.py").write_text("\n".join(["x = 1"] * 400))
+        analyzer = self._make_analyzer()
+        metrics, prompts = analyzer.analyze()
+        code_prompts = [p for p in prompts if "code-quality" in p.tags]
+        self.assertGreater(len(code_prompts), 0)
+        self.assertIn("service", code_prompts[0].tags)
+        self.assertIn("service-only", code_prompts[0].tags)
+
     def test_blank_todo_marker_triggers_collect_signal(self):
         """AC4: a marker with no description is missing evidence, not a fixable prompt."""
         src = Path(self.tmp_dir) / "src"

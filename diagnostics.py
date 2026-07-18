@@ -15,6 +15,7 @@ from models import (
     ANALYZABLE_DIRS,
     make_collect_signal_prompt,
 )
+from layered_analysis import classify_layer, classify_scope
 from perspectives import PerspectiveAnalyzer
 
 
@@ -174,6 +175,12 @@ class DebugPerspective(PerspectiveAnalyzer):
                     tags=["code-quality"],
                 ))
                 continue
+            # Layer-classify the file so the prompt says which layer of the
+            # flow the issue lives in (increment 0015, AC1).
+            tags = ["code-quality"]
+            layer = classify_layer(file_path)
+            if layer is not None:
+                tags += [layer.value, classify_scope([layer])]
             prompts.append(Prompt(
                 perspective=Perspective.DEBUG,
                 priority=Priority.MEDIUM,
@@ -184,7 +191,7 @@ class DebugPerspective(PerspectiveAnalyzer):
                 directive_evidence=f"Resolve the issue in {file_path}",
                 expected_next_state=f"CodeAnalyzer reports 0 issues for {file_path}",
                 acceptance_criteria=["Resolve the reported code quality issue"],
-                tags=["code-quality"],
+                tags=tags,
                 reason=f"Static analysis detected issue in {file_path}"
             ))
 
