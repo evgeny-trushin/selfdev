@@ -14,8 +14,10 @@ from models import (
     Prompt,
     ANALYZABLE_DIRS,
     make_collect_signal_prompt,
+    make_infrastructure_prompt,
 )
 from perspectives import PerspectiveAnalyzer
+from infrastructure import InfrastructureAnalyzer
 
 
 def _has_concrete_detail(text: str) -> bool:
@@ -120,6 +122,41 @@ class AnalyticsPerspective(PerspectiveAnalyzer):
                     reason=f"Bug-fix ratio {fix_commits}/{len(commits)} exceeds 50% threshold"
                 ))
 
+        # Infrastructure / observability gaps influence analytics prioritization
+        # (increment 0016, AC3): when readiness is missing while trends already
+        # need attention, escalate closing those gaps ahead of new features.
+        infra = InfrastructureAnalyzer(self.root_dir, self.code_analyzer)
+        if infra.has_gaps():
+            infra_count = len(infra.system_prompts())
+            obs_count = len(infra.observability_prompts())
+            escalate = any(
+                "declining" in p.title.lower() or "fix rate" in p.title.lower()
+                for p in prompts
+            )
+            trend_note = (
+                " while fitness trends already need attention" if escalate else ""
+            )
+            prompts.append(make_infrastructure_prompt(
+                perspective=Perspective.ANALYTICS,
+                title="Prioritize infrastructure and observability readiness",
+                risk_surface="deployment",
+                evaluative_evidence=(
+                    f"{infra_count} infrastructure and {obs_count} observability "
+                    f"gaps were detected{trend_note}."
+                ),
+                directive_evidence=(
+                    "Close deploy, configuration and observability gaps before "
+                    "adding features so future regressions are diagnosable in "
+                    "production."
+                ),
+                runtime_evidence=(
+                    "deploy health, structured logs and success/failure metrics "
+                    "are available to explain the next fitness change"
+                ),
+                priority=Priority.HIGH if escalate else Priority.MEDIUM,
+                tags=["analytics", "prioritization"],
+            ))
+
         fitness = 1.0
         for prompt in prompts:
             if prompt.priority == Priority.HIGH:
@@ -208,6 +245,13 @@ class DebugPerspective(PerspectiveAnalyzer):
                 reason=f"{len(uncommitted)} modified files not yet committed"
             ))
 
+        # Observability gaps: service/network code without structured logging,
+        # metrics or correlation IDs cannot be debugged in production
+        # (increment 0016, AC3). These also lower the infrastructure_drift score.
+        infra = InfrastructureAnalyzer(self.root_dir, self.code_analyzer)
+        obs_prompts = infra.observability_prompts(perspective=Perspective.DEBUG)
+        prompts.extend(obs_prompts)
+
         issue_count = len(all_issues) + len(todos)
         max_issues = 20
         fitness = max(0.1, 1 - (issue_count / max_issues))
@@ -217,7 +261,7 @@ class DebugPerspective(PerspectiveAnalyzer):
             "broken_integrations": 1.0,
             "stale_data": 1.0,
             "deployment_failures": 1.0,
-            "infrastructure_drift": 1.0
+            "infrastructure_drift": infra.observability_score()
         }, prompts
 
     def _find_todo_comments(self) -> List[dict]:
