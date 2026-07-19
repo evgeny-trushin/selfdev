@@ -20,6 +20,7 @@ from models import (
     load_config,
 )
 from analyzers import CodeAnalyzer, GitAnalyzer
+from infrastructure import InfrastructureAnalyzer
 
 
 class PerspectiveAnalyzer(ABC):
@@ -260,10 +261,15 @@ class SystemPerspective(PerspectiveAnalyzer):
                 reason=f"Complexity {analysis.complexity:.1f} exceeds threshold {complexity_threshold}"
             ))
 
+        # Infrastructure readiness: environment, configuration, deployment and
+        # migration risks are first-class system defects (increment 0016, AC3).
+        infra = InfrastructureAnalyzer(self.root_dir, self.code_analyzer)
+        prompts.extend(infra.system_prompts())
+
         return {
             "complexity": fitness,
             "coupling": 1.0,
             "cohesion": 1.0,
-            "infrastructure_health": 1.0,
-            "configuration_consistency": 1.0
+            "infrastructure_health": infra.readiness_score(),
+            "configuration_consistency": infra.config_score()
         }, prompts

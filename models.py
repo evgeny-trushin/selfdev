@@ -138,6 +138,95 @@ def make_collect_signal_prompt(
     )
 
 
+# Tag applied to prompts that name concrete observable evidence (a log line,
+# metric, or health signal) that must exist after the fix (increment 0016, AC4).
+RUNTIME_EVIDENCE_TAG = "runtime-evidence"
+
+
+def make_infrastructure_prompt(
+    perspective: "Perspective",
+    title: str,
+    risk_surface: str,
+    evaluative_evidence: str,
+    directive_evidence: str,
+    runtime_evidence: str,
+    priority: "Priority" = None,
+    file_path: Optional[str] = None,
+    acceptance_criteria: Optional[List[str]] = None,
+    tags: Optional[List[str]] = None,
+    reason: str = "",
+) -> "Prompt":
+    """Build an infrastructure-readiness prompt (increment 0016, R16).
+
+    Infrastructure prompts cover environment, configuration, deployment and
+    migration risks rather than pure source-code changes (AC1). *risk_surface*
+    labels the single risk surface (e.g. ``"configuration"``, ``"deployment"``,
+    ``"migration"``). *runtime_evidence* names what must be observable in logs,
+    metrics or health signals after the fix and becomes ``expected_next_state``
+    so every runtime-critical prompt carries a next-state proof (AC4).
+    """
+    base_criteria = list(acceptance_criteria) if acceptance_criteria else [directive_evidence]
+    return Prompt(
+        perspective=perspective,
+        priority=priority or Priority.MEDIUM,
+        title=title,
+        description=(
+            f"{evaluative_evidence} Treat this {risk_surface} gap as a "
+            "first-class defect, not only a source-code change."
+        ),
+        file_path=file_path,
+        evaluative_evidence=evaluative_evidence,
+        directive_evidence=directive_evidence,
+        expected_next_state=runtime_evidence,
+        acceptance_criteria=base_criteria + [f"Confirm runtime evidence: {runtime_evidence}"],
+        tags=(tags or []) + ["infrastructure", risk_surface, RUNTIME_EVIDENCE_TAG],
+        reason=reason or f"Infrastructure {risk_surface} gap: {evaluative_evidence}",
+    )
+
+
+def make_observability_prompt(
+    perspective: "Perspective",
+    title: str,
+    signal_kind: str,
+    evaluative_evidence: str,
+    directive_evidence: str,
+    runtime_evidence: str,
+    priority: "Priority" = None,
+    file_path: Optional[str] = None,
+    acceptance_criteria: Optional[List[str]] = None,
+    tags: Optional[List[str]] = None,
+    reason: str = "",
+) -> "Prompt":
+    """Build an observability prompt (increment 0016, R16).
+
+    Observability prompts request structured logging, metrics, tracing or
+    correlation identifiers for important flows (AC2). *runtime_evidence* names
+    the log line, metric or trace that must exist after the change and becomes
+    ``expected_next_state`` so the fix is provable in production (AC4).
+    """
+    default_criteria = list(acceptance_criteria) if acceptance_criteria else [
+        "Add structured logs with stable field names",
+        "Emit success, failure, latency and retry metrics",
+        "Propagate a correlation or request identifier across the flow",
+    ]
+    return Prompt(
+        perspective=perspective,
+        priority=priority or Priority.MEDIUM,
+        title=title,
+        description=(
+            f"{evaluative_evidence} A flow that cannot be understood in "
+            "production is incomplete."
+        ),
+        file_path=file_path,
+        evaluative_evidence=evaluative_evidence,
+        directive_evidence=directive_evidence,
+        expected_next_state=runtime_evidence,
+        acceptance_criteria=default_criteria + [f"Confirm runtime evidence: {runtime_evidence}"],
+        tags=(tags or []) + ["observability", signal_kind, RUNTIME_EVIDENCE_TAG],
+        reason=reason or f"Observability {signal_kind} gap: {evaluative_evidence}",
+    )
+
+
 @dataclass
 class FileAnalysis:
     """Analysis results for a single file"""
