@@ -81,6 +81,19 @@ class Priority(Enum):
     INFO = 5
 
 
+class Layer(Enum):
+    """Which layer of an end-to-end flow an issue belongs to (increment 0015).
+
+    A user-facing issue may live purely in the UI, purely in the service, or
+    span the client-service boundary. Naming the layer lets a prompt scope the
+    verification work correctly instead of treating every file in isolation.
+    """
+    UI = "ui"
+    SERVICE = "service"
+    CROSS_LAYER = "cross-layer"
+    UNKNOWN = "unknown"
+
+
 # ==================== Data Classes ====================
 
 @dataclass
@@ -97,6 +110,7 @@ class Prompt:
     evaluative_evidence: Optional[str] = None
     directive_evidence: Optional[str] = None
     expected_next_state: Optional[str] = None
+    layer: Optional[str] = None
     acceptance_criteria: List[str] = field(default_factory=list)
     tags: List[str] = field(default_factory=list)
     reason: str = ""
@@ -135,6 +149,171 @@ def make_collect_signal_prompt(
         acceptance_criteria=acceptance_criteria or [how_to_collect],
         tags=(tags or []) + ["collect-signal"],
         reason=f"Missing evidence: {missing_evidence}",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Layer classification (increment 0015): UI vs service vs cross-layer.
+# ---------------------------------------------------------------------------
+
+# Signal vocabularies used to decide which layer an issue belongs to. Kept
+# deliberately small and evidence-driven: a hit means the path or issue text
+# names something that lives at that layer.
+_UI_PATH_HINTS = (
+    "component", "components", "pages", "views", "view", "screen", "screens",
+    "widget", "widgets", "frontend", "styles", "layout", "template",
+)
+_UI_EXT_HINTS = (
+    ".jsx", ".tsx", ".vue", ".svelte", ".html", ".htm", ".css", ".scss",
+)
+_UI_WORD_HINTS = (
+    "layout", "render", "component", "button", "modal", "accessibility",
+    "responsive", "loading state", "empty state", "error state", "copy",
+    "label", "screen", "stylesheet", "keyboard",
+)
+_SERVICE_PATH_HINTS = (
+    "service", "services", "api", "routes", "route", "controller",
+    "controllers", "server", "backend", "handler", "handlers", "repository",
+    "migrations", "migration", "endpoint", "endpoints",
+)
+_SERVICE_WORD_HINTS = (
+    "endpoint", "route", "api", "status code", "status-code", "validation",
+    "persistence", "query", "migration", "contract", "schema", "payload",
+    "response", "request", "auth", "database", "background job", "dto",
+)
+
+
+def _matches_any(haystack: str, needles) -> bool:
+    return any(needle in haystack for needle in needles)
+
+
+def classify_layer(file_path: Optional[str] = None, text: str = "") -> "Layer":
+    """Classify which end-to-end layer an issue belongs to (increment 0015).
+
+    Combines path and issue-text signals to return one of:
+      - ``Layer.UI``          — the issue lives only in the interface
+      - ``Layer.SERVICE``     — the issue lives only behind the API boundary
+      - ``Layer.CROSS_LAYER`` — both UI and service signals fire, so the flow
+        crosses the client-service boundary and needs both sides verified
+      - ``Layer.UNKNOWN``     — no layer signal, do not guess a scope
+
+    UI and service signals firing together is the important case: it flags a
+    boundary flow (schema/status/field-name drift) rather than an isolated
+    file, per principle CSV.
+    """
+    path = (file_path or "").lower()
+    haystack = f"{path} {(text or '').lower()}"
+
+    ui = _matches_any(haystack, _UI_PATH_HINTS + _UI_WORD_HINTS)
+    if path:
+        ui = ui or any(path.endswith(ext) for ext in _UI_EXT_HINTS)
+    service = _matches_any(haystack, _SERVICE_PATH_HINTS + _SERVICE_WORD_HINTS)
+
+    if ui and service:
+        return Layer.CROSS_LAYER
+    if ui:
+        return Layer.UI
+    if service:
+        return Layer.SERVICE
+    return Layer.UNKNOWN
+
+
+def _layer_verification(layer: "Layer", artifact: str):
+    """Return (acceptance_criteria, expected_next_state, extra_tags) tailored to
+    *layer* for the given *artifact* (a view/component name, route, or flow).
+
+    Encodes the increment 0015 acceptance criteria as concrete, checkable
+    verification steps for each scope.
+    """
+    if layer == Layer.UI:
+        return (
+            [
+                f"Name the affected view/component ({artifact}) and the exact "
+                "state transition to verify (empty/loading/success/"
+                "validation-error/system-error)",
+                "Confirm the UI explains backend failures clearly instead of "
+                "leaking raw errors",
+            ],
+            f"The {artifact} view renders the correct state after the change "
+            "(empty/loading/error/success verified)",
+            ["layer:ui", "ui"],
+        )
+    if layer == Layer.SERVICE:
+        return (
+            [
+                f"Name the route/contract/error path to inspect for {artifact}",
+                "Verify request/response shape, status codes, validation, and "
+                "persistence for that path",
+            ],
+            f"The service contract for {artifact} holds (status code and "
+            "response shape verified)",
+            ["layer:service", "service"],
+        )
+    if layer == Layer.CROSS_LAYER:
+        return (
+            [
+                f"Inspect BOTH caller (client) and callee (service) for "
+                f"{artifact} before deciding scope",
+                "Not done until client behavior and service behavior agree — "
+                "no schema drift, status-code mismatch, or field-name drift",
+            ],
+            f"Both client and service verified for {artifact}; the caller and "
+            "callee contracts agree end-to-end",
+            ["layer:cross-layer", "ui", "service"],
+        )
+    # UNKNOWN: no layer-specific scoping, prompt to collect a layer signal.
+    return (
+        [
+            f"Determine which layer {artifact} belongs to (UI, service, or "
+            "cross-layer) before scoping the fix",
+        ],
+        f"The layer for {artifact} is identified (UI, service, or cross-layer)",
+        ["layer:unknown"],
+    )
+
+
+def make_layered_prompt(
+    perspective: "Perspective",
+    priority: "Priority",
+    title: str,
+    description: str,
+    artifact: str,
+    layer: "Layer" = None,
+    file_path: Optional[str] = None,
+    line_number: Optional[int] = None,
+    text_signal: str = "",
+    evaluative_evidence: Optional[str] = None,
+    directive_evidence: Optional[str] = None,
+    tags: Optional[List[str]] = None,
+    reason: str = "",
+) -> "Prompt":
+    """Build a prompt scoped to a UI / service / cross-layer flow (increment 0015).
+
+    If *layer* is not supplied it is inferred from *file_path* and *text_signal*
+    via :func:`classify_layer`. The generated prompt records the layer (AC1),
+    names the affected *artifact* and its verification steps (AC2/AC3), and — for
+    cross-layer flows — requires both caller and callee to be verified before the
+    flow is considered done (AC4).
+    """
+    if layer is None:
+        layer = classify_layer(file_path, text_signal or f"{title} {description}")
+
+    criteria, expected_next_state, layer_tags = _layer_verification(layer, artifact)
+
+    return Prompt(
+        perspective=perspective,
+        priority=priority,
+        title=f"[{layer.value}] {title}",
+        description=description,
+        file_path=file_path,
+        line_number=line_number,
+        evaluative_evidence=evaluative_evidence,
+        directive_evidence=directive_evidence,
+        expected_next_state=expected_next_state,
+        layer=layer.value,
+        acceptance_criteria=criteria,
+        tags=(tags or []) + layer_tags,
+        reason=reason or f"Issue classified as {layer.value} layer",
     )
 
 

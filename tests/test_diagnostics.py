@@ -457,5 +457,50 @@ class TestDebugPerspective(unittest.TestCase):
         self.assertEqual(len(speculative), 0)
 
 
+    def test_ui_todo_marker_is_scoped_to_ui_layer(self):
+        """Increment 0015 AC1/AC2: a marker in a component file scopes to the UI layer."""
+        comp = Path(self.tmp_dir) / "src" / "components"
+        comp.mkdir(parents=True)
+        (comp / "feed_view.py").write_text("# TODO: fix the render on empty results\n")
+        analyzer = self._make_analyzer()
+        metrics, prompts = analyzer.analyze()
+        ui_prompts = [p for p in prompts if p.layer == "ui"]
+        self.assertGreater(len(ui_prompts), 0)
+        joined = " ".join(ui_prompts[0].acceptance_criteria).lower()
+        # UI prompts name the state transition to verify.
+        self.assertIn("loading", joined)
+        self.assertIn("error", joined)
+
+    def test_service_todo_marker_is_scoped_to_service_layer(self):
+        """Increment 0015 AC1/AC3: a marker in a service file scopes to the service layer."""
+        svc = Path(self.tmp_dir) / "src" / "services"
+        svc.mkdir(parents=True)
+        (svc / "orders.py").write_text("# TODO: validate the request payload\n")
+        analyzer = self._make_analyzer()
+        metrics, prompts = analyzer.analyze()
+        service_prompts = [p for p in prompts if p.layer == "service"]
+        self.assertGreater(len(service_prompts), 0)
+        joined = " ".join(service_prompts[0].acceptance_criteria).lower()
+        # Client-service prompts name the route/contract/error path to inspect.
+        self.assertIn("route", joined)
+        self.assertIn("status code", joined)
+
+    def test_cross_layer_marker_requires_both_sides(self):
+        """Increment 0015 AC4: a marker naming both a component and an endpoint
+        must verify caller and callee before it is done."""
+        comp = Path(self.tmp_dir) / "src" / "components"
+        comp.mkdir(parents=True)
+        (comp / "user_list.py").write_text(
+            "# TODO: fetch from the /users endpoint and render empty state\n"
+        )
+        analyzer = self._make_analyzer()
+        metrics, prompts = analyzer.analyze()
+        cross_prompts = [p for p in prompts if p.layer == "cross-layer"]
+        self.assertGreater(len(cross_prompts), 0)
+        joined = " ".join(cross_prompts[0].acceptance_criteria).lower()
+        self.assertIn("caller", joined)
+        self.assertIn("callee", joined)
+
+
 if __name__ == "__main__":
     unittest.main()

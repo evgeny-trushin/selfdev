@@ -14,6 +14,7 @@ from models import (
     Prompt,
     ANALYZABLE_DIRS,
     make_collect_signal_prompt,
+    make_layered_prompt,
 )
 from perspectives import PerspectiveAnalyzer
 
@@ -174,18 +175,21 @@ class DebugPerspective(PerspectiveAnalyzer):
                     tags=["code-quality"],
                 ))
                 continue
-            prompts.append(Prompt(
+            # Scope the issue to its end-to-end layer (increment 0015) so the
+            # prompt names the right verification surface — UI view/component,
+            # service route/contract, or both sides of a cross-layer flow.
+            prompts.append(make_layered_prompt(
                 perspective=Perspective.DEBUG,
                 priority=Priority.MEDIUM,
                 title=f"Code issue in {file_path}",
                 description=issue_text,
+                artifact=file_path,
                 file_path=file_path,
+                text_signal=f"{file_path} {issue_text}",
                 evaluative_evidence=f"CodeAnalyzer found issue: '{issue_text}' in {file_path}",
                 directive_evidence=f"Resolve the issue in {file_path}",
-                expected_next_state=f"CodeAnalyzer reports 0 issues for {file_path}",
-                acceptance_criteria=["Resolve the reported code quality issue"],
                 tags=["code-quality"],
-                reason=f"Static analysis detected issue in {file_path}"
+                reason=f"Static analysis detected issue in {file_path}",
             ))
 
         todos = self._find_todo_comments()
@@ -275,20 +279,22 @@ class DebugPerspective(PerspectiveAnalyzer):
                 ))
                 continue
             priority = Priority.HIGH if todo["type"] in ["FIXME", "BUG"] else Priority.MEDIUM
-            prompts.append(Prompt(
+            location = f"{todo['file']}:{todo['line']}"
+            # Scope the marker to its end-to-end layer (increment 0015): a UI
+            # marker points at a view/state, a service marker at a route/
+            # contract, and a marker whose text spans both must be verified on
+            # both the caller and callee sides before it is considered done.
+            prompts.append(make_layered_prompt(
                 perspective=Perspective.DEBUG,
                 priority=priority,
                 title=f"{todo['type']}: {todo['text'][:50]}",
-                description=f"Found in {todo['file']}:{todo['line']}",
+                description=f"Found in {location}",
+                artifact=location,
                 file_path=todo["file"],
                 line_number=todo["line"],
-                evaluative_evidence=f"Found {todo['type']} comment at {todo['file']}:{todo['line']}",
+                text_signal=f"{todo['file']} {todo['text']}",
+                evaluative_evidence=f"Found {todo['type']} comment at {location}",
                 directive_evidence=f"Resolve the issue detailed in the comment: '{todo['text']}'",
-                expected_next_state=f"The comment at {todo['file']}:{todo['line']} is resolved and removed",
-                acceptance_criteria=[
-                    f"Address the {todo['type']} comment",
-                    "Remove or update the comment after resolution"
-                ],
                 tags=[todo["type"].lower()],
-                reason=f"{todo['type']} comment found at {todo['file']}:{todo['line']}"
+                reason=f"{todo['type']} comment found at {location}",
             ))

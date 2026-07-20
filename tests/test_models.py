@@ -13,9 +13,12 @@ from models import (
     Perspective,
     Priority,
     Prompt,
+    Layer,
     FileAnalysis,
     OrganismState,
     make_collect_signal_prompt,
+    classify_layer,
+    make_layered_prompt,
 )
 
 
@@ -125,6 +128,130 @@ class TestCollectSignalPrompt(unittest.TestCase):
         )
         self.assertIn("fixme", p.tags)
         self.assertIn("collect-signal", p.tags)
+
+
+class TestLayerClassification(unittest.TestCase):
+    """Increment 0015, AC1: classify an issue as UI-only, service-only, or cross-layer."""
+
+    def test_ui_only_from_path(self):
+        self.assertEqual(classify_layer("src/components/LoginForm.tsx"), Layer.UI)
+
+    def test_ui_only_from_text(self):
+        self.assertEqual(
+            classify_layer("src/utils/helpers.py", "empty state renders blank component"),
+            Layer.UI,
+        )
+
+    def test_service_only_from_path(self):
+        self.assertEqual(classify_layer("src/services/auth_service.py"), Layer.SERVICE)
+
+    def test_service_only_from_text(self):
+        self.assertEqual(
+            classify_layer("src/core/logic.py", "endpoint returns wrong status code"),
+            Layer.SERVICE,
+        )
+
+    def test_cross_layer_when_both_signals_present(self):
+        # A component that talks to an API endpoint spans the boundary.
+        self.assertEqual(
+            classify_layer("src/components/UserList.tsx", "fetch from the /users endpoint"),
+            Layer.CROSS_LAYER,
+        )
+
+    def test_unknown_when_no_signal(self):
+        self.assertEqual(classify_layer("src/misc/thing.py", "rename a variable"), Layer.UNKNOWN)
+
+    def test_no_path_uses_text_only(self):
+        self.assertEqual(classify_layer(None, "modal accessibility issue"), Layer.UI)
+
+
+class TestLayeredPrompt(unittest.TestCase):
+    """Increment 0015, AC1-AC4: prompts scoped to UI / service / cross-layer flows."""
+
+    def test_records_layer_on_prompt(self):
+        p = make_layered_prompt(
+            perspective=Perspective.DEBUG,
+            priority=Priority.MEDIUM,
+            title="broken button",
+            description="submit button does nothing",
+            artifact="src/components/Form.tsx",
+            file_path="src/components/Form.tsx",
+        )
+        self.assertEqual(p.layer, "ui")
+        self.assertIn("layer:ui", p.tags)
+
+    def test_ui_prompt_names_view_and_state_transition(self):
+        """AC2: UI prompts mention the affected view/component and the state transition."""
+        p = make_layered_prompt(
+            perspective=Perspective.DEBUG,
+            priority=Priority.MEDIUM,
+            title="spinner never clears",
+            description="loading spinner stays forever",
+            artifact="src/components/Feed.tsx",
+            layer=Layer.UI,
+        )
+        joined = " ".join(p.acceptance_criteria).lower()
+        self.assertIn("src/components/feed.tsx", joined)
+        self.assertIn("loading", joined)
+        self.assertIn("error", joined)
+
+    def test_service_prompt_names_route_and_contract(self):
+        """AC3: client-service prompts mention the route/contract/error path to inspect."""
+        p = make_layered_prompt(
+            perspective=Perspective.DEBUG,
+            priority=Priority.MEDIUM,
+            title="500 on save",
+            description="save endpoint errors",
+            artifact="POST /api/orders",
+            layer=Layer.SERVICE,
+        )
+        joined = " ".join(p.acceptance_criteria).lower()
+        self.assertIn("post /api/orders", joined)
+        self.assertIn("route", joined)
+        self.assertIn("status code", joined)
+
+    def test_cross_layer_requires_both_caller_and_callee(self):
+        """AC4: cross-layer issues are not done until both caller and callee are verified."""
+        p = make_layered_prompt(
+            perspective=Perspective.DEBUG,
+            priority=Priority.HIGH,
+            title="stale user list",
+            description="UI shows deleted users",
+            artifact="user list flow",
+            layer=Layer.CROSS_LAYER,
+        )
+        self.assertEqual(p.layer, "cross-layer")
+        joined = " ".join(p.acceptance_criteria).lower()
+        self.assertIn("caller", joined)
+        self.assertIn("callee", joined)
+        self.assertIn("agree", joined)
+        # Both sides tagged so downstream consumers know it spans the boundary.
+        self.assertIn("ui", p.tags)
+        self.assertIn("service", p.tags)
+
+    def test_layer_inferred_when_not_supplied(self):
+        p = make_layered_prompt(
+            perspective=Perspective.DEBUG,
+            priority=Priority.MEDIUM,
+            title="route validation",
+            description="missing validation",
+            artifact="src/services/orders.py",
+            file_path="src/services/orders.py",
+        )
+        self.assertEqual(p.layer, "service")
+
+    def test_extra_tags_preserved(self):
+        p = make_layered_prompt(
+            perspective=Perspective.DEBUG,
+            priority=Priority.MEDIUM,
+            title="x",
+            description="x",
+            artifact="src/components/x.tsx",
+            file_path="src/components/x.tsx",
+            tags=["code-quality"],
+        )
+        self.assertIn("code-quality", p.tags)
+        self.assertIn("layer:ui", p.tags)
 
 
 class TestFileAnalysis(unittest.TestCase):

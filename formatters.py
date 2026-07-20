@@ -51,6 +51,10 @@ class PromptFormatter:
         if prompt.metric_current is not None and prompt.metric_target is not None:
             lines.append(f"  Current: {prompt.metric_current:.1f} -> Target: {prompt.metric_target:.1f}")
 
+        # Layer scope: UI / service / cross-layer (increment 0015)
+        if prompt.layer:
+            lines.append(f"  Layer: {prompt.layer}")
+
         # Transparency: why this prompt was generated (principle M3)
         if prompt.reason:
             lines.append(f"  Reason: {prompt.reason}")
