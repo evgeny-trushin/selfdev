@@ -12,8 +12,11 @@ from models import (
     Perspective,
     Priority,
     Prompt,
+    Layer,
     ANALYZABLE_DIRS,
     make_collect_signal_prompt,
+    make_layered_prompt,
+    classify_layer,
 )
 from perspectives import PerspectiveAnalyzer
 
@@ -151,11 +154,12 @@ class DebugPerspective(PerspectiveAnalyzer):
                 all_issues.append((analysis.path, issue))
 
         for file_path, issue_text in all_issues:
+            layer = classify_layer(file_path)
             if not _has_concrete_detail(issue_text):
                 # No line/measurement behind the flag (e.g. a bare parse
                 # failure) — ask to collect the exact evidence first rather
                 # than guessing at a fix.
-                prompts.append(make_collect_signal_prompt(
+                signal = make_collect_signal_prompt(
                     perspective=Perspective.DEBUG,
                     title=f"unconfirmed issue in {file_path}",
                     missing_evidence=(
@@ -172,6 +176,27 @@ class DebugPerspective(PerspectiveAnalyzer):
                     ),
                     file_path=file_path,
                     tags=["code-quality"],
+                )
+                signal.layer = layer.value
+                prompts.append(signal)
+                continue
+            if layer is not Layer.UNKNOWN:
+                # The artifact belongs to an identifiable flow layer — emit a
+                # layer-aware prompt so the fix is verified across the right
+                # boundary (increment 0015, AC1-AC4).
+                prompts.append(make_layered_prompt(
+                    perspective=Perspective.DEBUG,
+                    layer=layer,
+                    title=f"Code issue in {file_path} ({layer.value} layer)",
+                    description=issue_text,
+                    file_path=file_path,
+                    component=file_path,
+                    route=file_path,
+                    evaluative_evidence=f"CodeAnalyzer found issue: '{issue_text}' in {file_path}",
+                    directive_evidence=f"Resolve the issue in {file_path}",
+                    expected_next_state=f"CodeAnalyzer reports 0 issues for {file_path}",
+                    tags=["code-quality"],
+                    reason=f"Static analysis detected {layer.value}-layer issue in {file_path}",
                 ))
                 continue
             prompts.append(Prompt(
@@ -183,6 +208,7 @@ class DebugPerspective(PerspectiveAnalyzer):
                 evaluative_evidence=f"CodeAnalyzer found issue: '{issue_text}' in {file_path}",
                 directive_evidence=f"Resolve the issue in {file_path}",
                 expected_next_state=f"CodeAnalyzer reports 0 issues for {file_path}",
+                layer=layer.value,
                 acceptance_criteria=["Resolve the reported code quality issue"],
                 tags=["code-quality"],
                 reason=f"Static analysis detected issue in {file_path}"
@@ -252,9 +278,10 @@ class DebugPerspective(PerspectiveAnalyzer):
     def _generate_todo_prompts(self, todos: List[dict], prompts: List[Prompt]):
         """Generate prompts for found TODO/FIXME comments"""
         for todo in todos[:10]:
+            layer = classify_layer(todo["file"])
             if not todo["text"]:
                 # The marker carries no description — nothing to act on yet.
-                prompts.append(make_collect_signal_prompt(
+                signal = make_collect_signal_prompt(
                     perspective=Perspective.DEBUG,
                     title=f"{todo['type']} at {todo['file']}:{todo['line']} has no description",
                     missing_evidence=(
@@ -272,7 +299,9 @@ class DebugPerspective(PerspectiveAnalyzer):
                     file_path=todo["file"],
                     line_number=todo["line"],
                     tags=[todo["type"].lower()],
-                ))
+                )
+                signal.layer = layer.value
+                prompts.append(signal)
                 continue
             priority = Priority.HIGH if todo["type"] in ["FIXME", "BUG"] else Priority.MEDIUM
             prompts.append(Prompt(
@@ -285,6 +314,7 @@ class DebugPerspective(PerspectiveAnalyzer):
                 evaluative_evidence=f"Found {todo['type']} comment at {todo['file']}:{todo['line']}",
                 directive_evidence=f"Resolve the issue detailed in the comment: '{todo['text']}'",
                 expected_next_state=f"The comment at {todo['file']}:{todo['line']} is resolved and removed",
+                layer=layer.value,
                 acceptance_criteria=[
                     f"Address the {todo['type']} comment",
                     "Remove or update the comment after resolution"

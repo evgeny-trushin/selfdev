@@ -457,5 +457,69 @@ class TestDebugPerspective(unittest.TestCase):
         self.assertEqual(len(speculative), 0)
 
 
+class TestDebugPerspectiveLayering(unittest.TestCase):
+    """Increment 0015: detected issues are classified into flow layers."""
+
+    def setUp(self):
+        self.tmp_dir = tempfile.mkdtemp()
+        self.state = OrganismState()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp_dir)
+
+    def _make_analyzer(self, uncommitted=None):
+        analyzer = DebugPerspective(Path(self.tmp_dir), self.state)
+        analyzer.git_analyzer = _mock_git_analyzer(uncommitted=uncommitted or [])
+        return analyzer
+
+    def test_service_code_issue_gets_layered_prompt(self):
+        """AC1/AC3: a service-layer issue is tagged and names the route/contract."""
+        svc = Path(self.tmp_dir) / "services"
+        svc.mkdir()
+        (svc / "orders.py").write_text("\n".join(["x = 1"] * 400))
+        analyzer = self._make_analyzer()
+        _, prompts = analyzer.analyze()
+        layered = [p for p in prompts if p.layer == "service"
+                   and "orders.py" in (p.file_path or "")]
+        self.assertEqual(len(layered), 1)
+        self.assertIn("layer:service", layered[0].tags)
+        joined = " ".join(layered[0].acceptance_criteria).lower()
+        self.assertIn("route/contract and error path", joined)
+
+    def test_ui_code_issue_gets_ui_layer(self):
+        """AC1/AC2: a UI-layer issue names the affected view/component."""
+        comp = Path(self.tmp_dir) / "components"
+        comp.mkdir()
+        (comp / "dashboard.py").write_text("\n".join(["x = 1"] * 400))
+        analyzer = self._make_analyzer()
+        _, prompts = analyzer.analyze()
+        layered = [p for p in prompts if p.layer == "ui"
+                   and "dashboard.py" in (p.file_path or "")]
+        self.assertEqual(len(layered), 1)
+        joined = " ".join(layered[0].acceptance_criteria).lower()
+        self.assertIn("view/component", joined)
+
+    def test_unknown_layer_keeps_generic_prompt(self):
+        """A file with no layer hint keeps the plain code-quality prompt."""
+        (Path(self.tmp_dir) / "helpers.py").write_text("\n".join(["x = 1"] * 400))
+        analyzer = self._make_analyzer()
+        _, prompts = analyzer.analyze()
+        generic = [p for p in prompts if p.title == "Code issue in helpers.py"]
+        self.assertEqual(len(generic), 1)
+        self.assertEqual(generic[0].layer, "unknown")
+        self.assertNotIn("layer:unknown", generic[0].tags)
+
+    def test_todo_prompt_carries_layer_classification(self):
+        """AC1: TODO prompts record the layer of the file they were found in."""
+        client = Path(self.tmp_dir) / "client"
+        client.mkdir()
+        (client / "cart.py").write_text("# TODO: retry on 503\n")
+        analyzer = self._make_analyzer()
+        _, prompts = analyzer.analyze()
+        todo_prompts = [p for p in prompts if "todo" in p.tags]
+        self.assertGreater(len(todo_prompts), 0)
+        self.assertEqual(todo_prompts[0].layer, "client")
+
+
 if __name__ == "__main__":
     unittest.main()

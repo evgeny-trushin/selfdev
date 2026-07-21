@@ -13,9 +13,13 @@ from models import (
     Perspective,
     Priority,
     Prompt,
+    Layer,
     FileAnalysis,
     OrganismState,
     make_collect_signal_prompt,
+    make_layered_prompt,
+    classify_layer,
+    combine_layers,
 )
 
 
@@ -125,6 +129,144 @@ class TestCollectSignalPrompt(unittest.TestCase):
         )
         self.assertIn("fixme", p.tags)
         self.assertIn("collect-signal", p.tags)
+
+
+class TestLayerClassification(unittest.TestCase):
+    """Increment 0015, AC1: classify an artifact into its flow layer."""
+
+    def test_ui_by_extension(self):
+        self.assertEqual(classify_layer("components/Button.tsx"), Layer.UI)
+        self.assertEqual(classify_layer("src/styles/app.css"), Layer.UI)
+        self.assertEqual(classify_layer("Home.jsx"), Layer.UI)
+
+    def test_ui_by_directory_hint(self):
+        self.assertEqual(classify_layer("app/pages/home.py"), Layer.UI)
+        self.assertEqual(classify_layer("views/dashboard.py"), Layer.UI)
+
+    def test_client_layer(self):
+        self.assertEqual(classify_layer("client/hooks/useUser.ts"), Layer.CLIENT)
+        self.assertEqual(classify_layer("store/reducers/cart.js"), Layer.CLIENT)
+
+    def test_service_layer(self):
+        self.assertEqual(classify_layer("services/user_service.py"), Layer.SERVICE)
+        self.assertEqual(classify_layer("server/controllers/auth.py"), Layer.SERVICE)
+        self.assertEqual(classify_layer("api/routes.py"), Layer.SERVICE)
+
+    def test_cross_layer_when_hints_disagree(self):
+        # An artifact carrying both client and service hints spans the boundary.
+        self.assertEqual(classify_layer("client/service_client.py"), Layer.CROSS_LAYER)
+
+    def test_unknown_when_no_hint(self):
+        self.assertEqual(classify_layer("utils/helpers.py"), Layer.UNKNOWN)
+        self.assertEqual(classify_layer("README.md"), Layer.UNKNOWN)
+
+    def test_unknown_for_empty_or_none(self):
+        self.assertEqual(classify_layer(""), Layer.UNKNOWN)
+        self.assertEqual(classify_layer(None), Layer.UNKNOWN)
+
+    def test_windows_style_paths(self):
+        self.assertEqual(classify_layer("src\\components\\Modal.tsx"), Layer.UI)
+
+
+class TestCombineLayers(unittest.TestCase):
+    """Increment 0015, AC1: an issue spanning artifacts collapses to one layer."""
+
+    def test_disagreeing_layers_are_cross_layer(self):
+        self.assertEqual(combine_layers([Layer.UI, Layer.SERVICE]), Layer.CROSS_LAYER)
+
+    def test_agreeing_layers_keep_single_layer(self):
+        self.assertEqual(combine_layers([Layer.SERVICE, Layer.SERVICE]), Layer.SERVICE)
+
+    def test_explicit_cross_layer_propagates(self):
+        self.assertEqual(combine_layers([Layer.CROSS_LAYER, Layer.UI]), Layer.CROSS_LAYER)
+
+    def test_unknowns_collapse_to_unknown(self):
+        self.assertEqual(combine_layers([Layer.UNKNOWN, Layer.UNKNOWN]), Layer.UNKNOWN)
+        self.assertEqual(combine_layers([]), Layer.UNKNOWN)
+
+    def test_unknown_is_ignored_when_a_known_layer_is_present(self):
+        self.assertEqual(combine_layers([Layer.UNKNOWN, Layer.CLIENT]), Layer.CLIENT)
+
+
+class TestMakeLayeredPrompt(unittest.TestCase):
+    """Increment 0015, AC1-AC4: layer-aware prompts with layer-appropriate criteria."""
+
+    def test_records_layer_and_tag(self):
+        p = make_layered_prompt(
+            perspective=Perspective.DEBUG,
+            layer=Layer.SERVICE,
+            title="issue",
+            description="desc",
+            route="POST /orders",
+        )
+        self.assertEqual(p.layer, "service")
+        self.assertIn("layer:service", p.tags)
+
+    def test_ui_prompt_names_component_and_state_transition(self):
+        """AC2: UI prompts mention the view/component and the state transition."""
+        p = make_layered_prompt(
+            perspective=Perspective.USER,
+            layer=Layer.UI,
+            title="Empty cart shows nothing",
+            description="desc",
+            component="CartView",
+            state_transition="the empty state",
+        )
+        joined = " ".join(p.acceptance_criteria)
+        self.assertIn("CartView", joined)
+        self.assertIn("empty state", joined)
+
+    def test_client_prompt_names_route_and_error_path(self):
+        """AC3: client prompts mention the route/contract/error path."""
+        p = make_layered_prompt(
+            perspective=Perspective.DEBUG,
+            layer=Layer.CLIENT,
+            title="Retry not firing",
+            description="desc",
+            route="GET /api/user",
+        )
+        joined = " ".join(p.acceptance_criteria)
+        self.assertIn("GET /api/user", joined)
+        self.assertIn("error path", joined)
+
+    def test_service_prompt_names_route_and_contract(self):
+        """AC3: service prompts mention the route/contract/error path."""
+        p = make_layered_prompt(
+            perspective=Perspective.DEBUG,
+            layer=Layer.SERVICE,
+            title="Validation missing",
+            description="desc",
+            route="POST /orders",
+        )
+        joined = " ".join(p.acceptance_criteria)
+        self.assertIn("POST /orders", joined)
+        self.assertTrue(any("validation" in c.lower() for c in p.acceptance_criteria))
+
+    def test_cross_layer_requires_both_caller_and_callee(self):
+        """AC4: cross-layer issues verify both caller and callee before done."""
+        p = make_layered_prompt(
+            perspective=Perspective.DEBUG,
+            layer=Layer.CROSS_LAYER,
+            title="Status code mismatch",
+            description="desc",
+            caller="fetchOrders() in cart client",
+            callee="GET /orders handler",
+        )
+        joined = " ".join(p.acceptance_criteria).lower()
+        self.assertIn("caller", joined)
+        self.assertIn("callee", joined)
+        self.assertIn("both client and service", joined)
+        self.assertIn("cross-layer", p.tags)
+
+    def test_custom_acceptance_criteria_override_defaults(self):
+        p = make_layered_prompt(
+            perspective=Perspective.DEBUG,
+            layer=Layer.UI,
+            title="x",
+            description="d",
+            acceptance_criteria=["only this"],
+        )
+        self.assertEqual(p.acceptance_criteria, ["only this"])
 
 
 class TestFileAnalysis(unittest.TestCase):
