@@ -54,6 +54,29 @@ class TestPromptFormatter(unittest.TestCase):
         self.assertIn("30.0", output)
         self.assertIn("80.0", output)
 
+    def test_format_prompt_renders_layer(self):
+        """Increment 0015: the flow layer is shown in the formatted output."""
+        formatter = PromptFormatter()
+        p = Prompt(
+            perspective=Perspective.DEBUG,
+            priority=Priority.MEDIUM,
+            title="Cross-layer mismatch",
+            description="Status code drift",
+            layer="cross-layer",
+        )
+        output = formatter.format_prompt(p)
+        self.assertIn("Layer: cross-layer", output)
+
+    def test_format_prompt_omits_layer_when_absent(self):
+        formatter = PromptFormatter()
+        p = Prompt(
+            perspective=Perspective.USER,
+            priority=Priority.LOW,
+            title="No layer",
+            description="desc",
+        )
+        self.assertNotIn("Layer:", formatter.format_prompt(p))
+
     def test_format_header(self):
         formatter = PromptFormatter()
         state = OrganismState(generation=5)

@@ -55,6 +55,9 @@ class PromptFormatter:
         if prompt.reason:
             lines.append(f"  Reason: {prompt.reason}")
 
+        if prompt.layer:
+            lines.append(f"  Layer: {prompt.layer}")
+
         if prompt.evaluative_evidence:
             lines.append(f"  Evaluative Evidence: {prompt.evaluative_evidence}")
         if prompt.directive_evidence:
