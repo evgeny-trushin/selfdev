@@ -1,7 +1,7 @@
 # Increment 0015: Layered UI and Client-Service Analysis
 
 **Requirement ID:** R15
-**Status:** TODO
+**Status:** DONE
 
 ## Description
 
@@ -25,7 +25,7 @@ The system should be able to generate prompts that explicitly cover:
 
 ## Acceptance Criteria
 
-- [ ] Prompts can identify whether an issue is UI-only, service-only, or cross-layer
-- [ ] UI prompts mention the affected view or component and the state transition that must be verified
-- [ ] Client-service prompts mention the route, contract, or error path to inspect
-- [ ] Cross-layer issues are not considered complete until both caller and callee behavior are verified
+- [x] Prompts can identify whether an issue is UI-only, service-only, or cross-layer
+- [x] UI prompts mention the affected view or component and the state transition that must be verified
+- [x] Client-service prompts mention the route, contract, or error path to inspect
+- [x] Cross-layer issues are not considered complete until both caller and callee behavior are verified

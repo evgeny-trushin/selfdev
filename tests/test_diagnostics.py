@@ -439,6 +439,38 @@ class TestDebugPerspective(unittest.TestCase):
         signal_prompts = [p for p in prompts if "collect-signal" in p.tags]
         self.assertEqual(len(signal_prompts), 0)
 
+    def test_todo_in_ui_file_tagged_ui_layer(self):
+        """Increment 0015 AC1: a described marker in a UI file is tagged as
+        the UI layer so the issue's origin layer is identifiable."""
+        comp = Path(self.tmp_dir) / "components"
+        comp.mkdir()
+        (comp / "Button.py").write_text("# TODO: fix the loading state spinner\n")
+        analyzer = self._make_analyzer()
+        metrics, prompts = analyzer.analyze()
+        ui_prompts = [p for p in prompts if "ui" in p.tags and "todo" in p.tags]
+        self.assertGreater(len(ui_prompts), 0)
+
+    def test_boundary_mismatch_todo_routes_to_cross_layer(self):
+        """Increment 0015 AC1 + AC4: a marker naming a boundary mismatch becomes
+        a cross-layer prompt requiring both caller and callee verification."""
+        src = Path(self.tmp_dir) / "src"
+        src.mkdir()
+        (src / "sync.py").write_text(
+            "# FIXME: schema drift between client and the /orders endpoint\n"
+        )
+        analyzer = self._make_analyzer()
+        metrics, prompts = analyzer.analyze()
+        cross = [p for p in prompts if "cross-layer" in p.tags]
+        self.assertEqual(len(cross), 1)
+        self.assertEqual(cross[0].priority, Priority.HIGH)  # FIXME -> HIGH preserved
+        self.assertIn("fixme", cross[0].tags)
+        joined = " ".join(cross[0].acceptance_criteria).lower()
+        self.assertIn("caller", joined)
+        self.assertIn("callee", joined)
+        # It should NOT also emit a plain FIXME prompt for the same marker
+        plain = [p for p in prompts if p.title.startswith("FIXME:")]
+        self.assertEqual(len(plain), 0)
+
     def test_syntax_error_triggers_collect_signal_not_speculative_fix(self):
         """AC4: a bare 'Syntax error in file' issue has no line/message evidence,
         so it should prompt to collect the exact error via py_compile rather
