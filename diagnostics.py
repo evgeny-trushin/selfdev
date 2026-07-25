@@ -15,6 +15,7 @@ from models import (
     ANALYZABLE_DIRS,
     make_collect_signal_prompt,
 )
+from layers import Layer, classify_layer, make_cross_layer_prompt
 from perspectives import PerspectiveAnalyzer
 
 
@@ -174,6 +175,8 @@ class DebugPerspective(PerspectiveAnalyzer):
                     tags=["code-quality"],
                 ))
                 continue
+            layer = classify_layer(file_path, issue_text)
+            layer_tags = [] if layer is Layer.UNKNOWN else [layer.value]
             prompts.append(Prompt(
                 perspective=Perspective.DEBUG,
                 priority=Priority.MEDIUM,
@@ -184,7 +187,7 @@ class DebugPerspective(PerspectiveAnalyzer):
                 directive_evidence=f"Resolve the issue in {file_path}",
                 expected_next_state=f"CodeAnalyzer reports 0 issues for {file_path}",
                 acceptance_criteria=["Resolve the reported code quality issue"],
-                tags=["code-quality"],
+                tags=["code-quality"] + layer_tags,
                 reason=f"Static analysis detected issue in {file_path}"
             ))
 
@@ -275,6 +278,21 @@ class DebugPerspective(PerspectiveAnalyzer):
                 ))
                 continue
             priority = Priority.HIGH if todo["type"] in ["FIXME", "BUG"] else Priority.MEDIUM
+            layer = classify_layer(todo["file"], todo["text"])
+            if layer is Layer.CROSS:
+                # The marker signals a boundary mismatch — it is not resolved
+                # until both the caller and the callee are verified (AC4).
+                prompts.append(make_cross_layer_prompt(
+                    symptom=todo["text"],
+                    caller=f"{todo['file']}:{todo['line']}",
+                    callee="the service/route it integrates with",
+                    priority=priority,
+                    file_path=todo["file"],
+                    line_number=todo["line"],
+                    tags=[todo["type"].lower()],
+                ))
+                continue
+            layer_tags = [] if layer is Layer.UNKNOWN else [layer.value]
             prompts.append(Prompt(
                 perspective=Perspective.DEBUG,
                 priority=priority,
@@ -289,6 +307,6 @@ class DebugPerspective(PerspectiveAnalyzer):
                     f"Address the {todo['type']} comment",
                     "Remove or update the comment after resolution"
                 ],
-                tags=[todo["type"].lower()],
+                tags=[todo["type"].lower()] + layer_tags,
                 reason=f"{todo['type']} comment found at {todo['file']}:{todo['line']}"
             ))
